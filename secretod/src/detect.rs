@@ -239,8 +239,10 @@ impl GameDetector {
 
     /// Cek apakah package adalah sistem Android (bukan game)
     pub fn is_system_pkg(pkg: &str) -> bool {
-        pkg.is_empty()
-            || pkg == "android"
+        // NOTE: empty (mCurrentFocus=null) is NOT a system package.
+        // It happens during Unity Activity recreation and is handled
+        // separately in the daemon tick with a transition debounce.
+        pkg == "android"
             || pkg.starts_with("com.android.")
             || pkg.starts_with("com.google.android.")
             || pkg.contains("launcher")

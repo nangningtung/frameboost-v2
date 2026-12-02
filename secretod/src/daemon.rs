@@ -14,6 +14,12 @@ use crate::sysfs::{log_line, read_u32, run_cmd};
 const POLL_MS: u64 = 250;
 const DEBOUNCE_MISSES: u32 = 2; // Instant for launcher/system, 2 x 250ms = 500ms for other non-game apps
 
+/// Unity games (e.g. Magic Chess Go Go) recreate their Activity window during
+/// intro/loading, causing `mCurrentFocus=null` gaps of 0.5-1 s. An empty
+/// foreground while a game is active is a window transition, not a user exit.
+/// 6 x 250ms = 1.5 s — longer than any observed Unity recreation gap.
+const TRANSITION_MISSES: u32 = 6;
+
 const TEMP_WARN_ON: u32 = 87000; // only throttle when really hot; Samsung HAL caps earlier
 const TEMP_WARN_OFF: u32 = 82000; // 5C band prevents profile flapping around the threshold
 const TEMP_CRIT_ON: u32 = 92000;
@@ -154,11 +160,22 @@ impl AutoDaemon {
                 self.active_profile = Some(GameProfile::for_package(&fg));
             }
         } else {
-            // Instant exit when user switches to launcher / system UI / home screen
-            if GameDetector::is_system_pkg(&fg) || fg.is_empty() {
+            // Empty foreground (mCurrentFocus=null) happens during Unity
+            // Activity recreation — NOT a user exit. While a game session is
+            // active, use a longer debounce so the session survives window
+            // transitions. Only clear instantly on a *real* system package
+            // (launcher, systemui, etc.), never on empty alone.
+            if !self.current_game.is_empty() && fg.is_empty() {
+                self.miss_count += 1;
+                if self.miss_count >= TRANSITION_MISSES {
+                    self.current_game.clear();
+                }
+            } else if GameDetector::is_system_pkg(&fg) {
+                // Real launcher / system UI → instant exit
                 self.miss_count = DEBOUNCE_MISSES;
                 self.current_game.clear();
             } else {
+                // Non-game third-party app (e.g. user opened Settings) → short debounce
                 self.miss_count += 1;
                 if self.miss_count >= DEBOUNCE_MISSES {
                     self.current_game.clear();
@@ -166,7 +183,7 @@ impl AutoDaemon {
             }
         }
 
-        let in_game = is_game || (self.miss_count < DEBOUNCE_MISSES && !self.current_game.is_empty());
+        let in_game = is_game || (self.miss_count < TRANSITION_MISSES && !self.current_game.is_empty());
 
         // State machine evaluation
         let next_state = match self.state {
