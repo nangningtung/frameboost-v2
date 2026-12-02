@@ -28,6 +28,23 @@ pub struct StockSnapshot {
 }
 
 impl StockSnapshot {
+    /// Hardware floor/ceiling for a cluster, falling back to the live value if
+    /// the driver does not expose cpuinfo_*_freq.
+    ///
+    /// Stock capture must not read scaling_*_freq directly: if it runs while the
+    /// platform is thermally clamped, or while a profile is still applied, that
+    /// transient value gets recorded as "stock" and later restored, stranding
+    /// the device at the clamped clocks.
+    fn hw_bound(cpu: &str, bound: &str) -> u32 {
+        let base = format!("/sys/devices/system/cpu/{}/cpufreq/", cpu);
+        let hw = read_u32(&format!("{}cpuinfo_{}_freq", base, bound));
+        if hw > 0 {
+            hw
+        } else {
+            read_u32(&format!("{}scaling_{}_freq", base, bound))
+        }
+    }
+
     /// Read current device values into a snapshot.
     pub fn capture() -> Self {
         let now = SystemTime::now()
@@ -43,11 +60,11 @@ impl StockSnapshot {
             gpu_governor: read_file("/sys/kernel/gpu/gpu_governor"),
             gpu_min_clock: read_u32("/sys/kernel/gpu/gpu_min_clock"),
             cpu0_gov: read_file("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"),
-            cpu0_min: read_u32("/sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq"),
-            cpu0_max: read_u32("/sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq"),
+            cpu0_min: Self::hw_bound("cpu0", "min"),
+            cpu0_max: Self::hw_bound("cpu0", "max"),
             cpu4_gov: read_file("/sys/devices/system/cpu/cpu4/cpufreq/scaling_governor"),
-            cpu4_min: read_u32("/sys/devices/system/cpu/cpu4/cpufreq/scaling_min_freq"),
-            cpu4_max: read_u32("/sys/devices/system/cpu/cpu4/cpufreq/scaling_max_freq"),
+            cpu4_min: Self::hw_bound("cpu4", "min"),
+            cpu4_max: Self::hw_bound("cpu4", "max"),
             net_cc: read_file("/proc/sys/net/ipv4/tcp_congestion_control"),
             net_fastopen: read_file("/proc/sys/net/ipv4/tcp_fastopen"),
             net_tw_reuse: read_file("/proc/sys/net/ipv4/tcp_tw_reuse"),

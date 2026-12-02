@@ -1,4 +1,4 @@
-# Secreto Space 0.1.0 (Samsung Galaxy A50)
+# Secreto Space 0.1.1 (Samsung Galaxy A50)
 
 > **Catatan:** UI native di `manager/` sudah tidak dipakai lagi. UI aktif adalah WebUI
 > di `module-src/webroot` (dibundel ke `hud-app/`). Kode `manager/` dibiarkan sebagai arsip.
@@ -23,11 +23,11 @@ This module is device locked on purpose. `customize.sh` aborts the install and
   - Android `GameManagerService` (`dumpsys game`, `cmd game list-modes`)
   - engine process heuristics (`unity|game|render|glthread|cocos|godot|sdl|egl|vulkan`)
 - **Installed-only library**: only games still installed by `pm list packages -3` are listed.
-- **Per-game presets**:
-  - `BATTERY`: GPU Dynamic 385MHz, CPU4 1.25GHz
-  - `BALANCED`: GPU Booster 455MHz, CPU4 1.35GHz
-  - `PERFORMANCE`: GPU Booster 572MHz, CPU4 1.51GHz
-  - `ESPORTS`: GPU Booster 683MHz, CPU4 1.51GHz
+- **Per-game presets** (GPU floor, CPU little min, CPU big min):
+  - `BATTERY`: GPU Dynamic 260 MHz, CPU0 702 MHz, CPU4 1.04 GHz
+  - `BALANCED`: GPU Booster 455 MHz, CPU0 910 MHz, CPU4 1.352 GHz
+  - `PERFORMANCE`: GPU Booster 572 MHz, CPU0 1.118 GHz, CPU4 1.664 GHz
+  - `ESPORTS`: GPU Booster 683 MHz, CPU0 1.534 GHz, CPU4 1.768 GHz (ceiling capped at 1.898 GHz)
 - **Auto BBR**: TCP congestion control switched during online sessions.
 - **In-game bubble and side panel**: snaps to the nearest edge, opens a cockpit with
   real FPS, GPU/CPU clocks, BBR, battery, quick actions and the preset switcher.
@@ -89,7 +89,7 @@ powershell -ExecutionPolicy Bypass -File .\build-hud-apk.ps1
 python make-zip.py
 ```
 
-Install `SecretoSpace-v0.1.0-A50.zip` through KernelSU or Magisk Manager.
+Install `SecretoSpace-v0.1.1-A50.zip` through KernelSU or Magisk Manager.
 `deploy-device.ps1` is faster for day-to-day updates and needs root ADB (`su`).
 
 ## Upgrading from FrameBoost 2.x
@@ -101,6 +101,8 @@ old runtime files. Reboot once after installing so the new module takes over.
 
 ## Notes
 
+- `sepolicy.rule` ships the four `priv_app` IPC rules, so the module runs on an enforcing kernel without switching SELinux to permissive.
+- CPU ceilings are written through a no-op-safe path that tolerates the platform's thermal clamp instead of retrying forever.
 - Runtime files: `/data/local/tmp/secreto.sock`, `secreto-snapshot.json`, `secretod.log`.
 - User data lives in `/data/adb/secreto_space/` and is never overwritten by updates.
 - `disabled_games.list` hides games removed from the UI. Clear the file to show them again.

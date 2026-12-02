@@ -35,12 +35,12 @@ Add-Result "daemon running" ($daemonPid -ne "") $(if ($daemonPid) { "pid $daemon
 # 3. Module version
 $moduleProp = & $adb -s $Serial shell su -c "head -3 /data/adb/modules/secreto_space/module.prop"
 $moduleVersion = ($moduleProp | Select-String "version=").Line -replace "version=", ""
-Add-Result "module v0.1.0" ($moduleVersion -eq "v0.1.0") $moduleVersion
+Add-Result "module v0.1.1" ($moduleVersion -eq "v0.1.1") $moduleVersion
 
 # 4. APK version
 $pkg = & $adb -s $Serial shell dumpsys package com.secreto.space
 $apkVersion = (($pkg | Select-String "versionName=") | Select-Object -First 1).Line.Trim()
-Add-Result "APK versionName" ($apkVersion -match "0\.1\.0") $apkVersion
+Add-Result "APK versionName" ($apkVersion -match "0\.1\.1") $apkVersion
 
 # 5. Snapshot
 $snapRaw = & $adb -s $Serial shell "cat /data/local/tmp/secreto-snapshot.json"
@@ -85,20 +85,27 @@ if ($snap) {
             Add-Result "p1 low <= fps" $p1Ok ("p1=" + $snap.p1_low_fps)
         }
 
-        # 7. Profile applied
+        # 7. Profile applied. Values must match profile.rs (Preset::Battery etc).
+        # In WARN (thermal) the keep-alive target for the GPU floor is warn_min,
+        # while CPU floors stay at the preset values.
         $expected = @{
-            "BATTERY"     = @{ gov = "Dynamic"; gpu = 385000; cpu0 = 910000; cpu4 = 1248000 }
-            "BALANCED"    = @{ gov = "Booster"; gpu = 455000; cpu0 = 910000; cpu4 = 1352000 }
-            "PERFORMANCE" = @{ gov = "Booster"; gpu = 572000; cpu0 = 1053000; cpu4 = 1508000 }
-            "ESPORTS"     = @{ gov = "Booster"; gpu = 683000; cpu0 = 1053000; cpu4 = 1508000 }
+            "BATTERY"     = @{ gov = "Dynamic"; gpu = 260000; warn = 338000; cpu0 = 702000; cpu4 = 1040000 }
+            "BALANCED"    = @{ gov = "Booster"; gpu = 455000; warn = 385000; cpu0 = 910000; cpu4 = 1352000 }
+            "PERFORMANCE" = @{ gov = "Booster"; gpu = 572000; warn = 455000; cpu0 = 1118000; cpu4 = 1664000 }
+            "ESPORTS"     = @{ gov = "Booster"; gpu = 683000; warn = 455000; cpu0 = 1534000; cpu4 = 1768000 }
         }
         $preset = ([string]$snap.game_preset).ToUpper()
         if ($expected.ContainsKey($preset)) {
             $target = $expected[$preset]
+            $wantGpu = $(if (([string]$snap.daemon_state).ToUpper() -eq "WARN") { $target.warn } else { $target.gpu })
             $govOk = $snap.gpu.governor -eq $target.gov
-            $gpuOk = [int]$snap.gpu.min_clock -eq $target.gpu
+            $gpuOk = [int]$snap.gpu.min_clock -eq $wantGpu
+            $c0Ok = [int]$snap.cpu.little.min_freq -eq $target.cpu0
+            $c4Ok = [int]$snap.cpu.big.min_freq -eq $target.cpu4
             Add-Result "preset governor ($preset)" $govOk ("got " + $snap.gpu.governor + ", want " + $target.gov)
-            Add-Result "preset gpu min ($preset)" $gpuOk ("got " + $snap.gpu.min_clock + ", want " + $target.gpu)
+            Add-Result "preset gpu min ($preset)" $gpuOk ("got " + $snap.gpu.min_clock + ", want " + $wantGpu + " in " + $snap.daemon_state)
+            Add-Result "preset cpu0 min ($preset)" $c0Ok ("got " + $snap.cpu.little.min_freq + ", want " + $target.cpu0)
+            Add-Result "preset cpu4 min ($preset)" $c4Ok ("got " + $snap.cpu.big.min_freq + ", want " + $target.cpu4)
         }
 
         # 8. Overlay layer present
@@ -123,7 +130,10 @@ if ($snap) {
         }
 
         # 10. Session engine
-        $sessRaw = & $adb -s $Serial shell su -c "printf 'session_status' | nc -U /data/local/tmp/secreto.sock"
+        # Quoting matters: the pipe must reach the device shell INSIDE su -c,
+        # otherwise nc runs as the unprivileged shell user and cannot open the
+        # socket in /data/local/tmp (connect: Permission denied).
+        $sessRaw = & $adb -s $Serial shell "su -c 'printf session_status | nc -U /data/local/tmp/secreto.sock'"
         try {
             $sess = $sessRaw | ConvertFrom-Json
             $sessOk = [bool]$sess.session.active -and ($sess.session.pkg -eq $snap.game_pkg)
@@ -145,14 +155,22 @@ if ($snap) {
     }
 }
 
-# 10. No apply errors in the current log
-$logErrors = & $adb -s $Serial shell su -c "grep -c re-apply /data/local/tmp/secretod.log 2>/dev/null"
-Add-Result "no keepalive errors" ([int]$logErrors -eq 0) ("count=" + $logErrors.Trim())
+# 10. No apply errors from the current daemon run. The log survives reboots
+# and module reinstalls, so scope the check to lines after the last start.
+$logRaw = & $adb -s $Serial shell su -c "cat /data/local/tmp/secretod.log 2>/dev/null"
+$logLines = @($logRaw -split "`n")
+$startIdx = -1
+for ($i = $logLines.Count - 1; $i -ge 0; $i--) {
+    if ($logLines[$i] -match 'daemon v[\d.]+ started') { $startIdx = $i; break }
+}
+if ($startIdx -ge 0) { $logLines = @($logLines[$startIdx..($logLines.Count - 1)]) }
+$logErrors = @($logLines | Where-Object { $_ -match 're-apply' }).Count
+Add-Result "no keepalive errors" ($logErrors -eq 0) ("count=$logErrors of " + $logLines.Count + " lines")
 
 # Report
 Write-Host ""
 $results | Format-Table -AutoSize | Out-String -Width 140 | Write-Host
-$failed = ($results | Where-Object { $_.Result -eq "FAIL" }).Count
+$failed = @($results | Where-Object { $_.Result -eq "FAIL" }).Count
 if ($failed -eq 0) {
     Write-Host "SMOKE TEST PASS" -ForegroundColor Green
     exit 0

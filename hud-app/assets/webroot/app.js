@@ -1,4 +1,4 @@
-// Secreto Space Console - Controller logic v0.1.0
+// Secreto Space Console - Controller logic v0.1.1
 (function () {
   "use strict";
 

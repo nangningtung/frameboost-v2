@@ -1,5 +1,5 @@
 use crate::snapshot::StockSnapshot;
-use crate::sysfs::{log_line, read_file, write_verified};
+use crate::sysfs::{log_line, read_file, read_u32, write_max, write_verified};
 
 /// Applies a profile to GPU and CPU clusters with readback verification.
 /// If any write fails its readback, the function rolls back all changed knobs
@@ -66,12 +66,12 @@ pub fn apply_profile(profile: &BoostProfile) -> ApplyReport {
 
     // 2. Cap max first (so the min clamp below sees the new ceiling; this is
     //    what keeps ESPORTS below the 2314 MHz overheat point).
-    let c0max = profile.cpu0_max.to_string();
-    let c4max = profile.cpu4_max.to_string();
-    if let Err(e) = write_verified(CPU0_MAX, &c0max) {
+    let c0max = profile.cpu0_max;
+    let c4max = profile.cpu4_max;
+    if let Err(e) = write_max(CPU0_MAX, c0max) {
         errors.push(e);
     }
-    if let Err(e) = write_verified(CPU4_MAX, &c4max) {
+    if let Err(e) = write_max(CPU4_MAX, c4max) {
         errors.push(e);
     }
 
@@ -123,6 +123,16 @@ pub fn apply_profile(profile: &BoostProfile) -> ApplyReport {
     }
 }
 
+/// True when a ceiling is not in force.
+///
+/// A readback below the target is accepted: that is the platform protecting
+/// itself (thermal clamp), and re-writing the knob every tick would both spam
+/// the log and fight the kernel. Only a readback ABOVE the target means the
+/// profile's cap is not being enforced.
+fn max_drifted(path: &str, target: u32) -> bool {
+    read_u32(path) > target
+}
+
 /// True when the platform no longer matches the requested profile.
 pub fn profile_drifted(profile: &BoostProfile) -> bool {
     let (gpu_min, cpu0_min, cpu4_min) = effective_targets(profile);
@@ -132,8 +142,8 @@ pub fn profile_drifted(profile: &BoostProfile) -> bool {
         || read_file(CPU4_MIN) != cpu4_min.to_string()
         || read_file(CPU0_GOV) != profile.cpu0_gov
         || read_file(CPU4_GOV) != profile.cpu4_gov
-        || read_file(CPU0_MAX) != profile.cpu0_max.to_string()
-        || read_file(CPU4_MAX) != profile.cpu4_max.to_string()
+        || max_drifted(CPU0_MAX, profile.cpu0_max)
+        || max_drifted(CPU4_MAX, profile.cpu4_max)
 }
 
 /// Samsung's power service resets clock knobs a few seconds after they are

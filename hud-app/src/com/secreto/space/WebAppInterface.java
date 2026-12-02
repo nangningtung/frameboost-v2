@@ -44,11 +44,9 @@ public class WebAppInterface {
             return snap != null ? snap : "";
         }
 
-        // Fast path 2: Socket command
-        if (cmd.contains("secreto.sock")) {
-            String snap = IpcClient.sendCommand("snapshot");
-            return snap != null ? snap : "";
-        }
+        // Socket commands are left to the general shell path below: an earlier
+        // version answered every such command with a "snapshot" reply, so the
+        // nc -U fallback in app.js could never run the command it was given.
 
         // General shell execution via su for full root capability
         try {

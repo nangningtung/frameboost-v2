@@ -156,8 +156,22 @@ Rename menyentuh 30 file. Daftar lengkap: `module.prop`, `customize.sh`,
 
 - Port Game Booster/GOS Samsung: mustahil di GSI.
 - Disable thermal HAL: bukan game space, itu bunuh diri termal.
-- Permissive SELinux: tidak.
-- Frame cap paksa: butuh hook surface, terlalu mahal untuk 0.1.0.
+- Permissive SELinux: tidak. Di kernel enforcing, modul memasang empat rule sempit
+  di `sepolicy.rule` dan domain `priv_app` tetap enforcing:
+
+  ```
+  allow priv_app shell_data_file dir { search read open getattr }
+  allow priv_app shell_data_file sock_file { read write open getattr }
+  allow priv_app su unix_stream_socket { connectto read write getattr }
+  allow priv_app shell_data_file file { read open getattr }
+  ```
+
+  Semuanya wajib. Socket `/data/local/tmp/secreto.sock` dibuat oleh daemon yang
+  berjalan sebagai `su`, jadi SELinux memeriksa domain pembuat socket, bukan
+  label file di `/data/local/tmp`; tetapi mencari path-nya tetap butuh `search`
+  pada `shell_data_file`, dan inode socket butuh `read`/`write`. Kalau salah satu
+  rule hilang, gejalanya tetap sama: `IPC command failed: snapshot (Permission
+  denied)` sementara UI lain tampak normal.- Frame cap paksa: butuh hook surface, terlalu mahal untuk 0.1.0.
 - Voice changer, screen record, quick reply: di luar cakupan dan butuh
   MediaProjection, bukan nilai jual utama.
 - Dukungan device lain: justru dibuang, itu inti positioning-nya.
@@ -214,3 +228,46 @@ peningkatan FPS yang pasti sampai ada pengukuran dengan scene terkunci.
   berubah. Bubble HUD tetap utuh di 720p.
 
 Detail perintah dan hasil per cek ada di `docs/VERIFY-0.1.0.md`.
+
+## 10. Perbaikan 0.1.1 (CPU ceiling dan snapshot)
+
+Dua bug ditemukan saat memindahkan modul ke kernel enforcing, bukan karena SELinux.
+
+**1. Ceiling CPU tidak pernah "gagal" lagi.** Menulis `scaling_max_freq` yang sudah
+bernilai sama membuat driver cpufreq Samsung menerapkan ulang limiter internalnya dan
+justru menurunkan ceiling (2314 MHz → 1898 MHz). Selain itu, saat perangkat panas
+platform menerima tulisan tetapi menahan nilainya lebih rendah (clamp termal). Kode lama
+memakai `write_verified` untuk kedua kasus, jadi clamp termal dilaporkan sebagai error,
+lalu keep-alive 5 detik mengulang tulisan yang sama tanpa henti.
+
+Perbaikan di `sysfs::write_max`:
+
+- tulis dilewati kalau nilai sudah sama (menghindari reset limiter),
+- readback di bawah target diterima sebagai clamp platform dan dicatat sekali sebagai
+  `held at ... by the platform (requested ...)`,
+- hanya readback di atas target yang dianggap error.
+
+`profile_drifted` sekarang hanya menganggap ceiling "drift" kalau nilainya di atas
+target. Clamp termal bukan drift, jadi tidak ada lagi retry storm dan log tidak tumbuh.
+
+**2. Snapshot stock tidak lagi merekam nilai yang sedang ter-clamp.** `StockSnapshot`
+dulu membaca `scaling_min_freq`/`scaling_max_freq` apa adanya. Kalau capture terjadi
+saat CPU ter-clamp atau saat profil masih aktif, nilai sementara itu tersimpan sebagai
+"stock" dan dipulihkan saat game keluar, sehingga perangkat tertahan di clock rendah.
+Sekarang `cpu0_min/max` dan `cpu4_min/max` diambil dari `cpuinfo_min_freq` /
+`cpuinfo_max_freq` (batas hardware), dengan fallback ke `scaling_*` bila node tidak ada.
+
+Verifikasi 2026-12-03 di A50, kernel enforcing:
+
+- `cpuinfo_max_freq` cpu4 = 2314000; tulis 2314000 saat `cpufreq_max_limit` 2314000 →
+  readback 2314000 dan bertahan.
+- Clamp termal terbukti: pada 80-86 °C daemon mencatat
+  `held at 1976000 by the platform (requested 2314000)` satu kali per sesi, tanpa
+  `re-apply` berulang.
+- Setelah perangkat dingin (68 °C) platform sendiri mengembalikan ceiling ke 2314000.
+- Snapshot mencatat `cpu4_max` 2314000 walau device sedang clamp, dan restore saat
+  game keluar tidak meninggalkan clock rendah.
+- Smoke test 20/20 PASS dengan MLBB terbuka (sebelumnya dua cek salah: tabel BATTERY
+  di test memakai nilai preset lama, dan perintah `nc` untuk `session_status` tidak
+  berada di dalam `su -c` sehingga jalan sebagai user `shell` dan ditolak socketnya).
+

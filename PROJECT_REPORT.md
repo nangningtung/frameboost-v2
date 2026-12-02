@@ -1,13 +1,13 @@
-# Secreto Space 0.1.0 - Project Report
+# Secreto Space - Project Report
 
-Status: **rilis harian untuk A50; semua fitur inti terverifikasi di device; side panel keluar-masuk game instan (245-375 ms); state terakhir tersimpan di semua lapisan; capture preset + timer + tanpa batas waktu + aksen dinamis di side panel; renice + ionice game berjurnal; kontrak powercfg.json kompatibel Scene; standby hint + fail-safe apply + polling adaptif; daemon panic-resilient (catch_unwind + lock anti-poison); eksperimen HUD in-process di-shelve (kode tersimpan); tombol KernelSU access di WebUI; app manager 5 tab (Sesi + Kebijakan) + cover flow flat + tema statis + daemon snapshot tanpa fork subproses**  
+Status: **0.1.1 (2026-12-03) - rilis harian untuk A50; semua fitur inti terverifikasi di device; side panel keluar-masuk game instan (245-375 ms); state terakhir tersimpan di semua lapisan; capture preset + timer + tanpa batas waktu + aksen dinamis di side panel; renice + ionice game berjurnal; kontrak powercfg.json kompatibel Scene; standby hint + fail-safe apply + polling adaptif; daemon panic-resilient (catch_unwind + lock anti-poison); eksperimen HUD in-process di-shelve (kode tersimpan); tombol KernelSU access di WebUI; app manager 5 tab (Sesi + Kebijakan) + cover flow flat + tema statis + daemon snapshot tanpa fork subproses; IPC `priv_app` berjalan di kernel enforcing tanpa permissive**  
 Device uji: `RR8M50C0W8T` (Samsung Galaxy A50, GSI API 36)  
 
 ---
 
 ## 1. Ringkasan
 
-Secreto Space 0.1.0 adalah game space untuk Samsung A50 yang terdiri dari:
+Secreto Space adalah game space untuk Samsung A50 yang terdiri dari:
 
 - **Rust daemon** (`secretod`) sebagai pemilik konfigurasi kernel, jaringan, profil, snapshot, dan restore.
 - **Android app** (`com.secreto.space`) untuk library game, konfigurasi sesi, dan overlay in-game.
@@ -339,7 +339,7 @@ Output:
 - `hud-app/SecretoSpace.apk`
 - `module-src/system/bin/secretod`
 - `module-src/system/priv-app/SecretoSpace/SecretoSpace.apk`
-- `SecretoSpace-v0.1.0-A50.zip`
+- `SecretoSpace-v0.1.1-A50.zip`
 
 Catatan deploy:
 
@@ -1049,7 +1049,7 @@ Testing:
 
 ## 10. Kesimpulan
 
-Secreto Space 0.1.0 stabil dan layak dipakai harian. Fase berikutnya sebaiknya difokuskan pada perbaikan arsitektur, bukan penambahan fitur besar yang tidak perlu.
+Secreto Space stabil dan layak dipakai harian. Fase berikutnya sebaiknya difokuskan pada perbaikan arsitektur, bukan penambahan fitur besar yang tidak perlu.
 
 ---
 
@@ -1193,3 +1193,86 @@ Hasil terukur: HOME -> bubble hilang **245-375 ms** (3 run), sebelumnya 0,9-1,2 
 - Device bersih: state IDLE, layar native 1080x2340, journal kosong; `/data/local/tmp` hanya berisi file runtime (snapshot, socket, log).
 - Sinkronisasi dua arah app <-> side panel tetap PASS (preset, DND, bypass, HUD).
 - Git: commit `42f52ec` ter-push ke `origin/main`; working tree bersih.
+
+---
+
+## 15. Rilis 0.1.1 (2026-12-03, kernel enforcing)
+
+Rilis patch setelah modul dipasang di kernel yang terkunci enforcing. Tidak ada fitur
+baru; isinya tiga perbaikan dan satu pembersihan test.
+
+### 15.1 IPC `priv_app` di SELinux enforcing
+
+Aplikasi (`com.secreto.space`, `priv_app`) tidak bisa membuka Unix socket daemon karena
+kernel menolak `connectto` ke `su` dan akses ke `shell_data_file`. `setenforce 0` tidak
+tersedia di perangkat ini. Perbaikan: empat aturan di `module-src/sepolicy.rule`, dimuat
+native oleh KernelSU saat boot.
+
+```text
+allow priv_app shell_data_file dir { search read open getattr }
+allow priv_app shell_data_file sock_file { read write open getattr }
+allow priv_app su unix_stream_socket { connectto read write getattr }
+allow priv_app shell_data_file file { read open getattr }
+```
+
+Keempatnya harus ada; menghapus salah satu membuat IPC gagal lagi. Tidak ada aturan
+`permissive`, tidak ada `dontaudit`, dan tidak ada fallback `su`/`nc` per panggilan di
+aplikasi (terlalu mahal untuk polling 200 ms).
+
+### 15.2 Ceiling CPU tidak lagi memicu retry storm
+
+Dua perilaku driver cpufreq Samsung:
+
+- menulis `scaling_max_freq` dengan nilai yang sudah sama membuat driver menerapkan ulang
+  limiter internal dan menurunkan ceiling (2314 -> 1898 MHz);
+- saat panas, platform menerima tulisan tetapi menahan nilai lebih rendah (clamp termal).
+
+Kode lama memakai `write_verified` untuk keduanya, jadi clamp dicatat sebagai error dan
+keep-alive 5 detik mengulang tulisan yang sama tanpa henti. Perbaikan di
+`sysfs::write_max`: lewati tulisan no-op, terima readback di bawah target sebagai clamp
+platform (log sekali `held at ... by the platform (requested ...)`), dan anggap error
+hanya bila readback di atas target. `profile_drifted` juga hanya menandai drift bila
+nilai di atas target, sehingga clamp termal bukan drift.
+
+### 15.3 Snapshot stock memakai batas hardware
+
+`StockSnapshot` dulu merekam `scaling_min_freq`/`scaling_max_freq` apa adanya. Capture
+yang terjadi saat CPU ter-clamp atau profil masih aktif menyimpan nilai sementara sebagai
+"stock", lalu memulihkannya saat game keluar sehingga perangkat tertahan di clock rendah.
+Sekarang `cpu0_min/max` dan `cpu4_min/max` dibaca dari `cpuinfo_min_freq` /
+`cpuinfo_max_freq`, fallback ke `scaling_*` bila node tidak ada.
+
+### 15.4 Smoke test
+
+Dua kegagalan lama ternyata bug test, bukan bug daemon:
+
+- tabel `BATTERY` memakai nilai preset lama; sekarang sesuai `profile.rs`, termasuk cek
+  `cpu0.little.min_freq` dan `cpu4.big.min_freq`;
+- state `WARN` memakai `warn_min` untuk GPU floor, bukan `gpu_min`;
+- perintah `session_status` lewat `nc` tidak berada di dalam `su -c`, jadi berjalan sebagai
+  user `shell` dan ditolak socket; quoting diperbaiki.
+
+### 15.5 Verifikasi
+
+| Cek | Hasil |
+|---|---|
+| SELinux | `Enforcing`; `setenforce 0` tidak dipakai |
+| Denial IPC | 0 baris `SecretoIPC`/`priv_app` di logcat |
+| Modul | `v0.1.1` (1001), `sepolicy.rule` 790 byte |
+| Daemon | `v0.1.1`, 681.032 byte, SHA256 `47acf1a6...e628a8` |
+| APK | `0.1.1` (1001); 26 entri ZIP identik dengan build lokal |
+| Snapshot saat idle | `cpu4_max` 2314000 (dari `cpuinfo`, bukan nilai ter-clamp) |
+| Saat game | state `GAME`, preset cocok (Dynamic / 260 MHz / 702 / 1040) |
+| Restore keluar game | governor `Interactive`, GPU 260000, min 702/1040, `cpu4` max 2314000 |
+| Retry storm | 0 baris `re-apply` |
+| Smoke test | **20/20 PASS** setelah reboot dengan MLBB terbuka |
+
+Catatan termal: pada 80-86 °C platform memang menahan `cpu4` max di 1.664-1.976 GHz.
+Daemon mencatat clamp sekali per perubahan state, tidak melawan; setelah dingin (68 °C)
+platform sendiri mengembalikan 2314000.
+
+### 15.6 Artefak
+
+- `SecretoSpace-v0.1.1-A50.zip` - 648.655 byte (APK 0.1.1, daemon baru, `sepolicy.rule`).
+- ZIP 0.1.1 baru menggantikan 0.1.0 di working tree; riwayat ZIP 0.1.0 tetap ada di Git.
+- Branch: `feat/manager-game-space`.

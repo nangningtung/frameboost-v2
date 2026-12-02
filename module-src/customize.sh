@@ -8,7 +8,7 @@ if [ "$DEVICE" != "a50" ]; then
 fi
 
 ui_print "****************************************"
-ui_print "*         Secreto Space v0.1.0         *"
+ui_print "*         Secreto Space v0.1.1         *"
 ui_print "*    Galaxy A50 - Exynos 9610 only     *"
 ui_print "****************************************"
 

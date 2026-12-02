@@ -1,5 +1,5 @@
 use crate::snapshot::StockSnapshot;
-use crate::sysfs::write_verified;
+use crate::sysfs::{write_max, write_verified};
 
 /// Restores all device knobs to saved stock snapshot values.
 /// Returns Ok(()) if every knob was successfully reverted,
@@ -37,18 +37,17 @@ pub fn restore_from_snapshot(snap: &StockSnapshot) -> Result<(), Vec<String>> {
     }
 
     // 5. Restore CPU max freqs (raise AFTER lowering min so min never
-    //    exceeds the ceiling; ESPORTS caps these below stock).
-    let c0max = snap.cpu0_max.to_string();
-    if let Err(e) = write_verified(
+    //    exceeds the ceiling; ESPORTS caps these below stock). A thermal clamp
+    //    is accepted rather than reported, see write_max.
+    if let Err(e) = write_max(
         "/sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq",
-        &c0max,
+        snap.cpu0_max,
     ) {
         errors.push(e);
     }
-    let c4max = snap.cpu4_max.to_string();
-    if let Err(e) = write_verified(
+    if let Err(e) = write_max(
         "/sys/devices/system/cpu/cpu4/cpufreq/scaling_max_freq",
-        &c4max,
+        snap.cpu4_max,
     ) {
         errors.push(e);
     }

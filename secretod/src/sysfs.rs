@@ -33,6 +33,43 @@ pub fn read_u32(path: &str) -> u32 {
     digits.parse().unwrap_or(0)
 }
 
+/// Write a frequency ceiling, tolerating a thermal clamp.
+///
+/// Two device behaviours make write_verified wrong for scaling_max_freq:
+///
+/// * Rewriting a ceiling that already holds the requested value makes Samsung's
+///   cpufreq driver re-apply its stored limiter, which pulls the ceiling down
+///   (observed 2314000 -> 1898000). So no-op writes are skipped.
+/// * When the platform is thermally limited it accepts the write but keeps a
+///   lower value. That clamp is the kernel protecting the device, not an apply
+///   failure, so only a readback ABOVE the target is an error.
+pub fn write_max(path: &str, target: u32) -> Result<(), String> {
+    if read_u32(path) == target {
+        return Ok(());
+    }
+    let val = target.to_string();
+    if !write_file(path, &val) {
+        return Err(format!("write failed: {}", path));
+    }
+    let got = read_u32(path);
+    if got == 0 {
+        return Err(format!("unreadable after write: {}", path));
+    }
+    if got > target {
+        return Err(format!(
+            "readback mismatch: {} expected={} got={}",
+            path, target, got
+        ));
+    }
+    if got < target {
+        log_line(&format!(
+            "{} held at {} by the platform (requested {})",
+            path, got, target
+        ));
+    }
+    Ok(())
+}
+
 /// Timestamped daemon log. The device timezone is WIB (UTC+7); using the
 /// kernel clock keeps this dependency-free while still readable in logcat.
 pub fn log_line(msg: &str) {

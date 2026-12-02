@@ -1,4 +1,4 @@
-# Verifikasi Secreto Space 0.1.0 di perangkat
+# Verifikasi Secreto Space 0.1.1 di perangkat
 
 Checklist ini dipakai setelah HP tersambung lagi. Semua langkah dijalankan dari
 root project, dengan `adb` di PATH.
@@ -7,9 +7,9 @@ root project, dengan `adb` di PATH.
 
 ```powershell
 $adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
-& $adb push "SecretoSpace-v0.1.0-A50.zip" /data/local/tmp/SecretoSpace-v0.1.0-A50.zip
-& $adb shell su -c "/data/adb/ksud module install /data/local/tmp/SecretoSpace-v0.1.0-A50.zip"
-& $adb shell su -c "rm -f /data/local/tmp/SecretoSpace-v0.1.0-A50.zip"
+& $adb push "SecretoSpace-v0.1.1-A50.zip" /data/local/tmp/SecretoSpace-v0.1.1-A50.zip
+& $adb shell su -c "/data/adb/ksud module install /data/local/tmp/SecretoSpace-v0.1.1-A50.zip"
+& $adb shell su -c "rm -f /data/local/tmp/SecretoSpace-v0.1.1-A50.zip"
 & $adb reboot
 ```
 
@@ -19,20 +19,20 @@ Tunggu sampai `getprop sys.boot_completed` bernilai `1`.
 
 | Cek | Perintah | Harapan |
 |---|---|---|
-| Modul baru | `su -c "head -3 /data/adb/modules/secreto_space/module.prop"` | `id=secreto_space`, `version=v0.1.0` |
+| Modul baru | `su -c "head -3 /data/adb/modules/secreto_space/module.prop"` | `id=secreto_space`, `version=v0.1.1` |
 | Modul lama hilang | `su -c "ls /data/adb/modules"` | tidak ada `a50_frameboost` |
 | Antrean kosong | `su -c "ls /data/adb/modules_update"` | kosong |
 | Data termigrasi | `su -c "ls /data/adb/secreto_space"` | `game_profiles.json`, `stock_snapshot.json` |
 | Profil utuh | `su -c "grep -A2 mobilechess /data/adb/secreto_space/game_profiles.json"` | preset terakhir tetap ada |
 | APK lama hilang | `pm list packages \| grep frameboost` | tidak ada hasil |
-| APK baru | `dumpsys package com.secreto.space \| grep versionName` | `versionName=0.1.0` |
+| APK baru | `dumpsys package com.secreto.space \| grep versionName` | `versionName=0.1.1` |
 
 ## 3. Runtime
 
 | Cek | Perintah | Harapan |
 |---|---|---|
 | Daemon | `pidof secretod` | ada PID |
-| Log | `su -c "head -2 /data/local/tmp/secretod.log"` | `Secreto Space daemon v0.1.0 started` |
+| Log | `su -c "head -2 /data/local/tmp/secretod.log"` | `Secreto Space daemon v0.1.1 started` |
 | Socket | `su -c "printf 'list_games' \| nc -U /data/local/tmp/secreto.sock"` | JSON daftar game |
 | Snapshot | `cat /data/local/tmp/secreto-snapshot.json` | JSON valid |
 | File lama | `ls /data/local/tmp \| grep frameboost` | tidak ada hasil |
@@ -180,7 +180,7 @@ Kesimpulan:
 
 ## 6. Rollback
 
-Kalau install 0.1.0 gagal, modul lama sudah dihapus oleh `customize.sh`. ZIP lama
+Kalau install 0.1.1 gagal, modul lama sudah dihapus oleh `customize.sh`. ZIP lama
 masih ada di riwayat git:
 
 ```powershell
@@ -191,12 +191,28 @@ Install ZIP itu lewat KernelSU, lalu reboot. Data di `/data/adb/secreto_space`
 tidak dibaca oleh versi lama, jadi profil perlu disalin kembali ke
 `/data/adb/a50_frameboost/` bila diperlukan.
 
-## 7. Hasil uji 2026-11-25
+## 7. Hasil uji
+
+### 2026-12-03 (0.1.1, kernel enforcing)
 
 | Bagian | Hasil |
 |---|---|
-| 1 Install | PASS, modul `secreto_space` v0.1.0, modul lama hilang |
-| 2 Identitas | PASS, `com.secreto.space` versionName 0.1.0 |
+| SELinux | PASS, `Enforcing`; 0 denial `SecretoIPC`/`priv_app` |
+| Daemon | PASS, `v0.1.1`, SHA256 `47acf1a6...e628a8` sama dengan ZIP |
+| Smoke test | PASS 20/20 setelah reboot dengan MLBB terbuka |
+| Ceiling CPU | PASS, `cpu4` max 2314000 saat idle; clamp termal dicatat sekali per perubahan state |
+| Retry storm | PASS, 0 baris `re-apply` |
+| Snapshot stock | PASS, `cpuinfo_*` dipakai; restore tidak meninggalkan clock rendah |
+
+Detail teknis perbaikan CPU ceiling dan snapshot ada di bagian 10
+`docs/SECRETO-SPACE-0.1.0.md`.
+
+### 2026-11-25 (0.1.0)
+
+| Bagian | Hasil |
+|---|---|
+| 1 Install | PASS, modul `secreto_space` v0.1.1, modul lama hilang |
+| 2 Identitas | PASS, `com.secreto.space` versionName 0.1.1 |
 | 3 Runtime | PASS, `secretod` jalan, socket dan snapshot terbaca |
 | 4 Reboot | PASS, jam stock setelah reboot |
 | 5a Sesi | PASS, 33 app tidur, game library tidak tidur, journal `pkg mode`, wake tanpa mengakhiri sesi |
