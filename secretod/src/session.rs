@@ -53,6 +53,24 @@ struct Active {
     battery_last: i32,
     slept: usize,
     throttle_events: u32,
+    /// Per-sample telemetry for A/B export. Each entry is one FPS measurement
+    /// window (≈1s), kept in order so the export CSV/JSON shows the full
+    /// timeline of the session.
+    samples: Vec<SampleRow>,
+}
+
+/// One row of the per-sample export. Stored in `Active.samples` and written to
+/// the export file at session end.
+#[derive(Serialize, Clone, Debug)]
+pub struct SampleRow {
+    /// Seconds since session start.
+    pub t_s: u64,
+    pub fps: Option<f64>,
+    pub frame_time_ms: Option<f64>,
+    pub jank_pct: Option<f64>,
+    pub temp_c: f64,
+    pub battery: i32,
+    pub state: String,
 }
 
 #[derive(Serialize, Clone, Debug, Default)]
@@ -210,6 +228,7 @@ pub fn start(pkg: &str, preset: &str) -> bool {
         battery_last: battery_pct(),
         slept: 0,
         throttle_events: 0,
+        samples: Vec::new(),
     };
     write_state(&active);
     log_line(&format!("session: start pkg={} preset={}", pkg, preset));
@@ -285,7 +304,10 @@ pub fn sleep_background(game: &str) {
 
 /// One FPS sample. Only called when the snapshot loop actually measured new
 /// frames, so jank percentage is computed from real frame counts.
-pub fn sample(rep: &FpsReport, temp_mc: u32, battery: i32) {
+///
+/// `state` is the daemon state label at the time of the sample (e.g. "GAME",
+/// "WARN") so the per-sample export can show the thermal state timeline.
+pub fn sample(rep: &FpsReport, temp_mc: u32, battery: i32, state: &str) {
     let mut guard = ACTIVE.lock().unwrap();
     let Some(a) = guard.as_mut() else {
         return;
@@ -308,6 +330,33 @@ pub fn sample(rep: &FpsReport, temp_mc: u32, battery: i32) {
     }
     a.max_temp_mc = a.max_temp_mc.max(temp_mc);
     a.battery_last = battery;
+
+    // Per-sample export row. Only fresh measurements (age_ms == 0) become
+    // rows, so the timeline reflects real measurement points and not reused
+    // readings between the 1s FPS ticks.
+    if rep.age_ms == 0 {
+        let t_s = epoch().saturating_sub(a.started_at);
+        let jank_pct = if rep.window_frames > 0 {
+            Some(round1((rep.jank_count as f64 * 100.0 / rep.window_frames as f64).min(100.0)))
+        } else {
+            None
+        };
+        a.samples.push(SampleRow {
+            t_s,
+            fps: rep.fps,
+            frame_time_ms: rep.frame_time_ms,
+            jank_pct,
+            temp_c: round1(temp_mc as f64 / 1000.0),
+            battery,
+            state: state.to_string(),
+        });
+        // Cap the samples buffer: a 2-hour session at 1 sample/s is 7200 rows,
+        // which is still a small file, but a runaway measurement loop should
+        // not grow it without bound.
+        if a.samples.len() > 7200 {
+            a.samples.remove(0);
+        }
+    }
 }
 
 /// Called by the daemon whenever it drops a preset because of heat. Counted
@@ -459,6 +508,177 @@ pub fn suggestion(pkg: &str) -> Option<String> {
     suggestion_from(&history(pkg))
 }
 
+// ---------------------------------------------------------------------------
+// Per-sample session export
+// ---------------------------------------------------------------------------
+
+const EXPORT_DIR: &str = "/data/adb/secreto_space/exports";
+
+/// A serializable export file: the summary report plus the full per-sample
+/// timeline. Written as `<pkg>_<timestamp>.json`.
+#[derive(Serialize)]
+struct ExportFile {
+    summary: SessionReport,
+    samples: Vec<SampleRow>,
+}
+
+/// Format the session start as a local-time stamp for the filename.
+/// The device timezone is WIB (UTC+7); the daemon log uses the same offset.
+fn stamp_for(epoch_secs: u64) -> String {
+    let local = epoch_secs + 7 * 3600;
+    let y = 1970 + (local / 31_536_000) as u64; // approximate, good enough for a filename
+    let rem = local % 31_536_000;
+    let d = rem / 86_400;
+    let rem = rem % 86_400;
+    let h = rem / 3600;
+    let m = (rem % 3600) / 60;
+    let s = rem % 60;
+    // Year is approximate (no leap-day accounting); the epoch seconds in the
+    // JSON body are authoritative. The stamp is only for human-readable sort.
+    format!("{y}{d:03}{h:02}{m:02}{s:02}")
+}
+
+/// Sanitize a package name for use in a filename.
+fn safe_name(pkg: &str) -> String {
+    pkg.chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '.' { c } else { '_' })
+        .collect()
+}
+
+fn write_export(report: &SessionReport, samples: &[SampleRow]) {
+    let _ = fs::create_dir_all(EXPORT_DIR);
+    let stem = format!("{}_{}", safe_name(&report.pkg), stamp_for(report.started_at));
+
+    // JSON: full summary + samples array.
+    let body = ExportFile {
+        summary: report.clone(),
+        samples: samples.to_vec(),
+    };
+    if let Ok(json) = serde_json::to_string_pretty(&body) {
+        let path = format!("{EXPORT_DIR}/{stem}.json");
+        if fs::write(&path, json).is_ok() {
+            log_line(&format!(
+                "export: wrote {} ({} samples)",
+                path,
+                samples.len()
+            ));
+        }
+    }
+
+    // CSV: flat per-sample rows for easy A/B diff.
+    let mut csv = String::from("t_s,fps,frame_time_ms,jank_pct,temp_c,battery,state\n");
+    for s in samples {
+        csv.push_str(&format!(
+            "{},{},{},{},{},{},{}\n",
+            s.t_s,
+            s.fps.map(|v| round1(v).to_string()).unwrap_or_default(),
+            s.frame_time_ms.map(|v| round1(v).to_string()).unwrap_or_default(),
+            s.jank_pct.map(|v| round1(v).to_string()).unwrap_or_default(),
+            s.temp_c,
+            s.battery,
+            s.state,
+        ));
+    }
+    let csv_path = format!("{EXPORT_DIR}/{stem}.csv");
+    let _ = fs::write(&csv_path, csv);
+
+    // Retention: keep at most 50 export files per package, newest first.
+    trim_exports(&report.pkg, 50);
+}
+
+/// List export files for a package (or all packages when `pkg` is empty),
+/// newest first. Each entry is a JSON object with the stem, size, and mtime.
+pub fn export_list(pkg: &str) -> Vec<ExportEntry> {
+    let mut out = Vec::new();
+    let Ok(rd) = fs::read_dir(EXPORT_DIR) else {
+        return out;
+    };
+    let prefix = if pkg.is_empty() {
+        String::new()
+    } else {
+        format!("{}_", safe_name(pkg))
+    };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if !name.ends_with(".json") && !name.ends_with(".csv") {
+            continue;
+        }
+        if !prefix.is_empty() && !name.starts_with(&prefix) {
+            continue;
+        }
+        let stem = name.trim_end_matches(".json").trim_end_matches(".csv").to_string();
+        let md = match e.metadata() {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        use std::os::unix::fs::MetadataExt;
+        // Only one entry per stem (the JSON and CSV share it).
+        if out.iter().any(|x: &ExportEntry| x.stem == stem) {
+            continue;
+        }
+        // The stem is `<safe_pkg>_<stamp>`. The stamp is the last `_`-separated
+        // field (8+ digits), so the package is everything before it. This keeps
+        // package names that contain underscores intact.
+        let pkg_guess = match stem.rsplit_once('_') {
+            Some((head, tail)) if tail.chars().all(|c| c.is_ascii_digit()) => head.to_string(),
+            _ => stem.clone(),
+        };
+        out.push(ExportEntry {
+            stem: stem.clone(),
+            pkg: pkg_guess,
+            size: md.size(),
+            mtime: md.mtime() as u64,
+        });
+    }
+    // Sort newest first by mtime.
+    out.sort_by(|a, b| b.mtime.cmp(&a.mtime));
+    out
+}
+
+/// Read one export file as a JSON string (summary + samples). Returns None if
+/// the file does not exist or is not valid JSON.
+pub fn export_read(stem: &str) -> Option<String> {
+    let path = format!("{EXPORT_DIR}/{}.json", safe_name(stem));
+    let raw = fs::read_to_string(&path).ok()?;
+    // Validate it parses before returning, so the WebUI never gets a truncated
+    // file from a crash mid-write.
+    serde_json::from_str::<serde_json::Value>(&raw).ok()?;
+    Some(raw)
+}
+
+/// Delete an export file pair (JSON + CSV).
+pub fn export_delete(stem: &str) -> bool {
+    let safe = safe_name(stem);
+    let json = format!("{EXPORT_DIR}/{safe}.json");
+    let csv = format!("{EXPORT_DIR}/{safe}.csv");
+    let mut removed = false;
+    if fs::remove_file(&json).is_ok() {
+        removed = true;
+    }
+    if fs::remove_file(&csv).is_ok() {
+        removed = true;
+    }
+    removed
+}
+
+fn trim_exports(pkg: &str, keep: usize) {
+    let mut entries = export_list(pkg);
+    if entries.len() <= keep {
+        return;
+    }
+    for e in entries.split_off(keep) {
+        let _ = export_delete(&e.stem);
+    }
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct ExportEntry {
+    pub stem: String,
+    pub pkg: String,
+    pub size: u64,
+    pub mtime: u64,
+}
+
 pub fn finish(reason: &str) -> Option<SessionReport> {
     let active = ACTIVE.lock().unwrap().take()?;
     let slept = wake_all();
@@ -495,6 +715,16 @@ pub fn finish(reason: &str) -> Option<SessionReport> {
         let _ = fs::write(LAST_PATH, json);
     }
     append_history(&report);
+
+    // Per-sample export: write JSON + CSV for A/B benchmarking. The files are
+    // named `<pkg>_<stamp>.{json,csv}` where `<stamp>` is the digit-only
+    // filename stamp from `stamp_for`, and they are listed by the
+    // `session_export_list` IPC route. Only sessions with at least one sample
+    // produce a file, so a 2-second launcher stint does not clutter the dir.
+    if !active.samples.is_empty() {
+        write_export(&report, &active.samples);
+    }
+
     let _ = fs::remove_file(STATE_PATH);
     log_line(&format!(
         "session: end pkg={} duration={}s slept={} reason={}",
@@ -633,5 +863,20 @@ mod tests {
     fn rounding_is_one_decimal() {
         assert_eq!(round1(62.44), 62.4);
         assert_eq!(round1(62.45), 62.5);
+    }
+
+    #[test]
+    fn safe_name_keeps_dots_and_alnum() {
+        assert_eq!(safe_name("com.foo.bar"), "com.foo.bar");
+        assert_eq!(safe_name("com.foo_bar.baz"), "com.foo_bar.baz");
+        // Slashes and other dangerous chars are replaced.
+        assert_eq!(safe_name("../etc/passwd"), "___etc_passwd");
+    }
+
+    #[test]
+    fn stamp_for_is_all_digits() {
+        let s = stamp_for(1_700_000_000);
+        assert!(s.chars().all(|c| c.is_ascii_digit()), "stamp had non-digits: {s}");
+        assert!(s.len() >= 13, "stamp too short: {s}");
     }
 }

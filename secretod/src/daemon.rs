@@ -153,6 +153,13 @@ impl AutoDaemon {
         };
         let temp_big = read_u32("/sys/class/thermal/thermal_zone0/temp");
 
+        // Predictive thermal: if the gradient forecast says we are heading
+        // into WARN before the raw temperature gets there, pull the trigger
+        // early so Samsung's 80-84°C HAL clamp is never the first throttle.
+        // The predictor only fires on a sustained positive gradient, so a
+        // flat or falling temperature never false-triggers.
+        let predict_warn = crate::thermal::predict_early_warn(temp_big, TEMP_WARN_ON);
+
         if is_game {
             self.miss_count = 0;
             if self.current_game != fg {
@@ -191,7 +198,7 @@ impl AutoDaemon {
                 if in_game {
                     if temp_big >= TEMP_CRIT_ON {
                         DaemonState::Crit
-                    } else if temp_big >= TEMP_WARN_ON {
+                    } else if temp_big >= TEMP_WARN_ON || predict_warn {
                         DaemonState::Warn
                     } else {
                         DaemonState::Game
@@ -205,7 +212,7 @@ impl AutoDaemon {
                     DaemonState::Idle
                 } else if temp_big >= TEMP_CRIT_ON {
                     DaemonState::Crit
-                } else if temp_big >= TEMP_WARN_ON {
+                } else if temp_big >= TEMP_WARN_ON || predict_warn {
                     DaemonState::Warn
                 } else {
                     DaemonState::Game
@@ -333,11 +340,28 @@ impl AutoDaemon {
 
     fn keepalive_apply(&self) {
         if let Some(prof) = &self.active_profile {
-            let target = if self.state == DaemonState::Warn {
+            // FPS-aware floor: when the game is frame-starved (avg FPS < 90%
+            // of the panel rate), raise the WARN floor so a thermal dip does
+            // not yank clocks down and cause a stutter cascade. The raise is
+            // capped at the game's own non-WARN floor, so it can never fight
+            // the Game state.
+            let base_warn_min = if self.state == DaemonState::Warn {
                 prof.warn_min
             } else {
                 prof.gpu_min
             };
+            let target = if self.state == DaemonState::Warn {
+                crate::thermal::warn_floor_aware(prof.warn_min, prof.gpu_min, crate::session::info().avg_fps)
+            } else {
+                prof.gpu_min
+            };
+            // Log only when the FPS floor actually raised the value.
+            if self.state == DaemonState::Warn && target > base_warn_min {
+                log_line(&format!(
+                    "fps floor: WARN gpu_min {} -> {} (frame-starved)",
+                    base_warn_min, target
+                ));
+            }
             let boost = BoostProfile {
                 name: "KEEP".to_string(),
                 gpu_gov: prof.gpu_gov.clone(),
@@ -414,6 +438,9 @@ impl AutoDaemon {
                 crate::capture::stop_if_recording("session_end");
                 let _ = restore_all();
                 crate::refresh_heads_up_cache();
+                // Drop the thermal predictor history so the next game starts
+                // from a clean gradient baseline.
+                crate::thermal::reset();
                 self.extras_pkg.clear();
                 if let Some(prof) = self.active_profile.clone() {
                     if prof.auto_bbr {
@@ -482,10 +509,15 @@ impl AutoDaemon {
             }
             DaemonState::Warn => {
                 if let Some(prof) = self.active_profile.clone() {
+                    // FPS-aware floor in the initial WARN apply too, so the
+                    // first throttle does not immediately drop below the
+                    // frame-starved floor.
+                    let avg_fps = crate::session::info().avg_fps;
+                    let warn_min = crate::thermal::warn_floor_aware(prof.warn_min, prof.gpu_min, avg_fps);
                     let warn = BoostProfile {
                         name: "WARN".to_string(),
                         gpu_gov: prof.gpu_gov.clone(),
-                        gpu_min: prof.warn_min,
+                        gpu_min: warn_min,
                         cpu0_gov: prof.cpu0_gov.clone(),
                         cpu4_gov: prof.cpu4_gov.clone(),
                         cpu0_min: prof.cpu0_min,

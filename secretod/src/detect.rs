@@ -187,10 +187,23 @@ impl GameDetector {
     }
 
     /// Deteksi foreground package cepat & ringan (tanpa full dumpsys window):
-    /// 1. dumpsys window displays (mCurrentFocus / mFocusedApp)
-    /// 2. dumpsys activity top (ACTIVITY / topResumedActivity)
+    /// 1. Native Binder getFocusedRootTaskInfo cache (zero-fork, ~1s fresh)
+    /// 2. dumpsys window displays (mCurrentFocus / mFocusedApp) [fallback]
+    /// 3. dumpsys activity top (ACTIVITY / topResumedActivity) [fallback]
     pub fn get_foreground_pkg() -> String {
-        // ponytail: window displays is 3x faster than full window dump and contains focus target
+        // Native Binder path: if the focused-task poller is live and the cache
+        // is fresh, skip the dumpsys fork entirely. The poller refreshes the
+        // cache once per second while the screen is on.
+        if let Some(pkg) = crate::binder::foreground_cached(1500) {
+            // Update the legacy FG_CACHE so the overlay IPC path benefits too.
+            if let Ok(mut c) = FG_CACHE.lock() {
+                *c = Some((std::time::Instant::now(), pkg.clone()));
+            }
+            return pkg;
+        }
+
+        // dumpsys fallback: window displays is 3x faster than full window dump
+        // and contains focus target.
         let win_dump = run_cmd("dumpsys", &["window", "displays"]);
         let mut result = Self::parse_fg(&win_dump);
         if result.is_empty() {

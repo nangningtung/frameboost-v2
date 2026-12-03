@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 mod apply;
 mod apps;
+mod binder;
 mod capture;
 mod daemon;
 mod detect;
@@ -24,6 +25,7 @@ mod rollback;
 mod session;
 mod snapshot;
 mod sysfs;
+mod thermal;
 
 use daemon::{spawn_auto_daemon, DaemonState};
 use detect::GameDetector;
@@ -407,6 +409,7 @@ fn take_snapshot(
                 &rep,
                 read_u32("/sys/class/thermal/thermal_zone0/temp"),
                 read_u32("/sys/class/power_supply/battery/capacity") as i32,
+                &st_str,
             );
             *last_fps = Some(rep.clone());
             *last_fps_time = Instant::now();
@@ -682,6 +685,24 @@ fn handle_client(
             serde_json::to_string(&reports).unwrap_or_default(),
             serde_json::to_string(&suggestion).unwrap_or_default()
         )
+    } else if req == "session_export_list" || req.starts_with("session_export_list ") {
+        let arg = req.strip_prefix("session_export_list").unwrap_or("").trim();
+        let entries = crate::session::export_list(arg);
+        format!(
+            r#"{{"status":"ok","pkg":"{}","exports":{}}}"#,
+            arg,
+            serde_json::to_string(&entries).unwrap_or_default()
+        )
+    } else if let Some(stem) = req.strip_prefix("session_export ") {
+        match crate::session::export_read(stem.trim()) {
+            Some(raw) => raw,
+            None => r#"{"status":"error","message":"Export not found"}"#.to_string(),
+        }
+    } else if let Some(stem) = req.strip_prefix("session_export_delete ") {
+        let ok = crate::session::export_delete(stem.trim());
+        format!(r#"{{"status":"{}"}}"#, if ok { "ok" } else { "not_found" })
+    } else if req == "binder_status" {
+        serde_json::to_string(&crate::binder::status()).unwrap_or_default()
     } else if req == "get_render_scale" {
         format!(
             r#"{{"status":"ok","render":{}}}"#,
@@ -936,6 +957,16 @@ fn main() {
 
     // 0. Install the powercfg contract (Scene/upref-style external UI).
     crate::powercfg::setup();
+
+    // 0b. Try to start the native Binder focused-task poller. This replaces the
+    // per-tick `dumpsys window displays` fork with one resident Binder call per
+    // second. If it fails (no libbinder_ndk, missing symbols, unverified SDK
+    // code, or a bad reply), the detector transparently keeps using dumpsys.
+    let native_ok = crate::binder::try_start();
+    log_line(&format!(
+        "binder: native foreground observer {}",
+        if native_ok { "active" } else { "disabled (dumpsys fallback)" }
+    ));
 
     // 1. Spawn auto daemon loop (handles game detection + thermal hysteresis)
     let auto_run = running.clone();

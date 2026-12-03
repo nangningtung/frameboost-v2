@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
   <title>Secreto Space</title>
-  <link rel="stylesheet" href="style.css?v=0.1.1-ui22">
+  <link rel="stylesheet" href="style.css?v=0.1.1-ui23">
 </head>
 <body>
   <div class="app-container">
@@ -361,6 +361,21 @@
           </div>
 
           <div class="surface-card game-detail-card">
+            <button id="btn-toggle-exports" class="detail-collapse-head" type="button" aria-expanded="false" aria-controls="detail-exports-body">
+              <span class="game-detail-label">Session exports</span>
+              <span class="detail-collapse-meta">
+                <span id="detail-export-count" class="detail-collapse-count"></span>
+                <svg class="detail-collapse-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.5l6 6 6-6"/></svg>
+              </span>
+            </button>
+            <div id="detail-exports-body" class="detail-collapse-body">
+              <div id="detail-exports" class="report-list">
+                <div class="report-empty">No exports yet.</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="surface-card game-detail-card">
             <div class="game-detail-label">Render scale <span class="badge">EXPERIMENTAL</span></div>
             <div class="scale-segmented" id="detail-scale-group">
               <button class="btn btn-secondary detail-scale active" data-scale="native">Native</button>
@@ -599,6 +614,7 @@
             <div class="probe-row"><span>cpuset</span><strong id="probe-cpuset">--</strong></div>
             <div class="probe-row"><span>Root</span><strong id="probe-root">--</strong></div>
             <div class="probe-row"><span>SELinux</span><strong id="probe-selinux">--</strong></div>
+            <div class="probe-row"><span>Binder focus</span><strong id="probe-binder">--</strong></div>
           </div>
         </section>
 

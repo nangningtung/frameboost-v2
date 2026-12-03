@@ -1,4 +1,4 @@
-// Secreto Space Console - Controller logic v0.1.1
+// Secreto Space Console - Controller logic v0.1.1-ui23
 (function () {
   "use strict";
 
@@ -425,6 +425,18 @@
       set("probe-cpuset", p.cpuset ? p.cpuset_controllers || "present" : "absent");
       set("probe-root", p.root ? "root" : "no root");
       set("probe-selinux", p.selinux || "--");
+      // Native Binder status: shows whether the dumpsys fallback is still in
+      // use or the resident focused-task poller is live.
+      try {
+        const braw = await sendSocketCmd("binder_status");
+        if (braw) {
+          const bj = JSON.parse(braw);
+          const el = document.getElementById("probe-binder");
+          if (el) {
+            el.textContent = bj.native ? "native (zero-fork)" : "dumpsys fallback";
+          }
+        }
+      } catch (e) {}
       if (badge) {
         badge.textContent = "READY";
         badge.className = "badge active";
@@ -507,6 +519,97 @@
     const body = document.getElementById("detail-reports-body");
     if (head) head.setAttribute("aria-expanded", reportsExpanded ? "true" : "false");
     if (body) body.classList.toggle("open", reportsExpanded);
+  }
+
+  let exportsExpanded = false;
+
+  function setExportsExpanded(open) {
+    exportsExpanded = !!open;
+    const head = document.getElementById("btn-toggle-exports");
+    const body = document.getElementById("detail-exports-body");
+    if (head) head.setAttribute("aria-expanded", exportsExpanded ? "true" : "false");
+    if (body) body.classList.toggle("open", exportsExpanded);
+  }
+
+  async function loadGameExports(pkg) {
+    const listEl = document.getElementById("detail-exports");
+    const countEl = document.getElementById("detail-export-count");
+    if (!listEl) return;
+    listEl.innerHTML = '<div class="report-empty">Loading exports...</div>';
+    if (countEl) countEl.textContent = "";
+    const raw = await sendSocketCmd(`session_export_list ${pkg}`);
+    if (!raw || typeof raw !== "string") {
+      listEl.innerHTML = '<div class="report-empty">Exports unavailable.</div>';
+      if (countEl) countEl.textContent = "UNAVAILABLE";
+      return;
+    }
+    try {
+      const j = JSON.parse(raw);
+      const entries = j.exports || [];
+      if (countEl) {
+        countEl.textContent = entries.length
+          ? `${entries.length} EXPORT${entries.length === 1 ? "" : "S"}`
+          : "NONE";
+      }
+      if (!entries.length) {
+        listEl.innerHTML = '<div class="report-empty">No exports yet. Finish a session to generate one.</div>';
+      } else {
+        listEl.innerHTML = entries
+          .map((e) => {
+            const sizeKb = e.size ? `${Math.round(e.size / 1024)}KB` : "";
+            const when = reportWhen(e.mtime);
+            return `<div class="report-row"><span class="report-when">${when}</span><span class="report-flag">${sizeKb}</span><span class="report-metrics"><button class="btn btn-secondary btn-sm export-view-btn" data-stem="${e.stem}">View</button> <button class="btn btn-secondary btn-sm export-dl-btn" data-stem="${e.stem}">Copy</button></span></div>`;
+          })
+          .join("");
+        // Wire up view/copy buttons.
+        listEl.querySelectorAll(".export-view-btn").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            const stem = btn.dataset.stem;
+            const data = await sendSocketCmd(`session_export ${stem}`);
+            if (data) {
+              try {
+                const parsed = JSON.parse(data);
+                const summary = parsed.summary || {};
+                const samples = parsed.samples || [];
+                alert(
+                  `Export ${stem}\n` +
+                    `Game: ${summary.pkg}\n` +
+                    `Preset: ${summary.preset}\n` +
+                    `Duration: ${summary.duration_s}s\n` +
+                    `Avg FPS: ${summary.avg_fps || "—"}\n` +
+                    `Samples: ${samples.length}\n` +
+                    `Max temp: ${summary.max_temp_c || 0}°C`
+                );
+              } catch (e) {
+                alert("Export data unreadable.");
+              }
+            } else {
+              alert("Export not found.");
+            }
+          });
+        });
+        listEl.querySelectorAll(".export-dl-btn").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            const stem = btn.dataset.stem;
+            const data = await sendSocketCmd(`session_export ${stem}`);
+            if (data) {
+              try {
+                await navigator.clipboard.writeText(data);
+                btn.textContent = "Copied!";
+                setTimeout(() => (btn.textContent = "Copy"), 1500);
+              } catch (e) {
+                // Clipboard may be unavailable in WebView; fall back to a
+                // prompt so the user can manually copy.
+                window.prompt("Copy this JSON:", data);
+              }
+            }
+          });
+        });
+      }
+    } catch (e) {
+      listEl.innerHTML = '<div class="report-empty">Exports unavailable.</div>';
+      if (countEl) countEl.textContent = "UNAVAILABLE";
+    }
   }
 
   let renderStatus = null;
@@ -1593,7 +1696,9 @@
     if (addGameModal) addGameModal.classList.add("hidden");
     if (gameDetailView) gameDetailView.classList.remove("hidden");
     setReportsExpanded(false);
+    setExportsExpanded(false);
     loadGameReports(pkg);
+    loadGameExports(pkg);
     loadRenderScale(pkg);
     requestGameArt(pkg);
     paintGameArt(pkg);
@@ -1608,6 +1713,9 @@
   document.getElementById("btn-close-game-detail")?.addEventListener("click", closeGameDetail);
   document.getElementById("btn-toggle-reports")?.addEventListener("click", () => {
     setReportsExpanded(!reportsExpanded);
+  });
+  document.getElementById("btn-toggle-exports")?.addEventListener("click", () => {
+    setExportsExpanded(!exportsExpanded);
   });
 
   document.querySelectorAll(".detail-preset").forEach((btn) => {

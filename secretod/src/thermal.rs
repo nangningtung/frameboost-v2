@@ -1,0 +1,253 @@
+//! Predictive thermal gradient + FPS-aware floor control.
+//!
+//! A lightweight, dependency-free port of AZenith's prediction.rs idea:
+//! instead of a 6-feature online-learning regressor, we keep an EMA of the
+//! recent temperature gradient and project it `HORIZON_SECS` ahead. When the
+//! forecast crosses the early threshold before the raw temperature does, we
+//! switch the daemon to WARN early so the platform's own 80-84°C HAL clamp is
+//! never the first throttle.
+//!
+//! FPS-aware floor control complements the thermal model: when the running
+//! game is dropping below ~90% of the panel refresh rate, the GPU/CPU floor is
+//! raised one step so a brief thermal dip does not yank clocks down and cause
+//! a stutter cascade. This is not a full PID loop — it is a small, deterministic
+//! nudge that only ever raises floors, never lowers them, so it cannot fight
+//! the thermal state machine.
+
+use std::collections::VecDeque;
+use std::sync::Mutex;
+use std::time::Instant;
+
+use crate::sysfs::log_line;
+
+/// Thermal zone used for prediction. The A50 exposes the SoC skin temp on
+/// thermal_zone0; that is the same node the daemon already polls.
+#[allow(dead_code)]
+const TEMP_PATH: &str = "/sys/class/thermal/thermal_zone0/temp";
+
+/// How many recent samples to keep. At the daemon's 250ms tick this is 2.5s
+/// of history; enough to see a real gradient without reacting to a single
+/// noisy reading.
+const HISTORY: usize = 10;
+
+/// Project this many milliseconds ahead. 30s is long enough that a sustained
+/// climb is caught well before Samsung's ~85°C HAL clamp, but short enough
+/// that a one-off spike does not trigger a false WARN.
+const HORIZON_MS: u32 = 30_000;
+
+/// Early WARN trigger. The reactive state machine waits until 87°C; the
+/// predictor pulls it down to 80°C *only when the forecast says we are
+/// heading there*. A flat or falling gradient never triggers this.
+pub const TEMP_PREDICT_WARN: u32 = 80_000;
+
+/// Above this gradient (mC per second) the forecast is trusted. A noisy 1-2
+/// mC/s wiggle should not trigger pre-emption.
+const GRADIENT_TRUST: f64 = 200.0;
+
+/// Minimum samples before the predictor is allowed to act.
+const MIN_SAMPLES: usize = 4;
+
+/// EMA smoothing factor for the gradient. 0.3 matches AZenith's
+/// SMOOTHING_ALPHA: responsive but not twitchy.
+const SMOOTH_ALPHA: f64 = 0.3;
+
+struct Predictor {
+    samples: VecDeque<(Instant, u32)>,
+    /// Smoothed gradient in mC/s. Updated incrementally.
+    gradient_ema: f64,
+}
+
+impl Predictor {
+    fn new() -> Self {
+        let mut s = VecDeque::new();
+        s.reserve(HISTORY);
+        Predictor {
+            samples: s,
+            gradient_ema: 0.0,
+        }
+    }
+
+    /// Feed a new temperature reading (mC). Returns the predicted temperature
+    /// `HORIZON_MS` ahead, or None if there is not enough history yet.
+    fn observe(&mut self, temp_mc: u32) -> Option<u32> {
+        let now = Instant::now();
+        self.samples.push_back((now, temp_mc));
+        while self.samples.len() > HISTORY {
+            self.samples.pop_front();
+        }
+        if self.samples.len() < MIN_SAMPLES {
+            return None;
+        }
+
+        // Compute the instantaneous gradient from the full window, then EMA it.
+        let (t0, temp0) = *self.samples.front()?;
+        let (t1, temp1) = *self.samples.back()?;
+        let dt_ms = t1.duration_since(t0).as_millis() as f64;
+        if dt_ms < 1.0 {
+            return None;
+        }
+        let raw_grad = (temp1 as f64 - temp0 as f64) / (dt_ms / 1000.0);
+        self.gradient_ema = SMOOTH_ALPHA * raw_grad + (1.0 - SMOOTH_ALPHA) * self.gradient_ema;
+
+        // Only trust a positive, sustained gradient.
+        if self.gradient_ema < GRADIENT_TRUST {
+            return None;
+        }
+
+        let horizon_s = HORIZON_MS as f64 / 1000.0;
+        // Dampen long-horizon extrapolation so we don't over-react.
+        let damp = 1.0 / (1.0 + horizon_s * 0.01);
+        let predicted = temp1 as f64 + self.gradient_ema * horizon_s * damp;
+        Some(predicted.max(0.0) as u32)
+    }
+
+    fn reset(&mut self) {
+        self.samples.clear();
+        self.gradient_ema = 0.0;
+    }
+}
+
+static PREDICTOR: Mutex<Option<Predictor>> = Mutex::new(None);
+
+/// Feed a tick's temperature to the predictor and return the early-WARN
+/// decision.
+///
+/// Returns `true` when the forecast crosses `TEMP_PREDICT_WARN` while the raw
+/// temperature is still below the reactive `TEMP_WARN_ON` threshold. The
+/// daemon uses this to enter WARN one step early.
+pub fn predict_early_warn(temp_mc: u32, reactive_warn_on: u32) -> bool {
+    let mut guard = PREDICTOR.lock().unwrap();
+    let p = guard.get_or_insert_with(Predictor::new);
+    let predicted = match p.observe(temp_mc) {
+        Some(v) => v,
+        None => return false,
+    };
+    if temp_mc >= reactive_warn_on {
+        // The reactive path already covers this; no need to duplicate.
+        return false;
+    }
+    if predicted >= TEMP_PREDICT_WARN {
+        log_line(&format!(
+            "thermal: predict early WARN (now={}mC forecast={}mC grad={:.0}mC/s)",
+            temp_mc, predicted, p.gradient_ema
+        ));
+        return true;
+    }
+    false
+}
+
+/// Drop the predictor history. Called when a session ends so the next game
+/// starts from a clean thermal baseline instead of inheriting the previous
+/// game's climb.
+pub fn reset() {
+    if let Ok(mut g) = PREDICTOR.lock() {
+        if let Some(p) = g.as_mut() {
+            p.reset();
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// FPS-aware floor control
+// ---------------------------------------------------------------------------
+//
+// When a game is running but its measured FPS is well below the panel refresh
+// rate, the thermal state machine's instinct is to lower floors. That is the
+// right call for heat, but a floor drop mid-frame causes a clock ramp-down
+// that reads as a stutter. The FPS floor is a *minimum* floor that the WARN
+// profile must not go below while the game is clearly frame-starved.
+
+/// Panel refresh rate in Hz, read once.
+fn panel_hz() -> f64 {
+    static V: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *V.get_or_init(|| {
+        // Reuse the fps module's vsync detection if available; otherwise the
+        // dumpsys display output is parsed directly here.
+        let out = crate::sysfs::run_cmd("dumpsys", &["display"]);
+        for line in out.lines() {
+            if let Some(idx) = line.find("renderFrameRate ") {
+                let rest = &line[idx + "renderFrameRate ".len()..];
+                let num: String = rest
+                    .chars()
+                    .take_while(|c| c.is_ascii_digit() || *c == '.')
+                    .collect();
+                if let Ok(hz) = num.parse::<f64>() {
+                    if (30.0..=240.0).contains(&hz) {
+                        return hz;
+                    }
+                }
+            }
+        }
+        60.0
+    })
+}
+
+/// The effective GPU floor for the WARN state, raised when the game is
+/// frame-starved.
+///
+/// `warn_min` is the profile's stock WARN floor. `avg_fps` is the session's
+/// running average. When the average is below 90% of the panel rate, the floor
+/// is bumped to `warn_min + STEP`, capped at the profile's full-game floor so
+/// it never exceeds the non-throttled value.
+pub fn warn_floor_aware(warn_min: u32, game_gpu_min: u32, avg_fps: Option<f64>) -> u32 {
+    let Some(fps) = avg_fps else {
+        return warn_min;
+    };
+    if fps <= 0.0 {
+        return warn_min;
+    }
+    let target = panel_hz() * 0.9;
+    if fps >= target {
+        return warn_min;
+    }
+    // Frame-starved: raise the floor one step. The step is 20 MHz (20_000 Hz
+    // in the Samsung clock units), enough to hold off a ramp-down without
+    // fighting the thermal clamp.
+    const STEP: u32 = 20_000;
+    let raised = warn_min.saturating_add(STEP);
+    // Never exceed the game's own non-WARN floor.
+    raised.min(game_gpu_min)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn warn_floor_raises_when_frame_starved() {
+        // 45 FPS on a 60 Hz panel: 45 < 54 (90%), floor is raised by STEP.
+        let raised = warn_floor_aware(338_000, 455_000, Some(45.0));
+        assert!(raised > 338_000);
+        assert!(raised <= 455_000);
+    }
+
+    #[test]
+    fn warn_floor_unchanged_when_meeting_target() {
+        // 58 FPS on a 60 Hz panel: 58 > 54, floor stays.
+        assert_eq!(warn_floor_aware(338_000, 455_000, Some(58.0)), 338_000);
+    }
+
+    #[test]
+    fn warn_floor_unchanged_without_fps() {
+        assert_eq!(warn_floor_aware(338_000, 455_000, None), 338_000);
+    }
+
+    #[test]
+    fn warn_floor_never_exceeds_game_floor() {
+        // Even a very starved game does not go above the non-WARN floor.
+        let raised = warn_floor_aware(440_000, 455_000, Some(10.0));
+        assert!(raised <= 455_000);
+    }
+
+    #[test]
+    fn predict_early_warn_does_not_panic_on_cold_start() {
+        // A fresh predictor with one sample must not warn.
+        assert!(!predict_early_warn(40_000, 87_000));
+    }
+
+    #[test]
+    fn predict_early_warn_resets() {
+        reset();
+        assert!(!predict_early_warn(40_000, 87_000));
+    }
+}
