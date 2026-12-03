@@ -223,10 +223,13 @@ impl AutoDaemon {
                     DaemonState::Idle
                 } else if temp_big >= TEMP_CRIT_ON {
                     DaemonState::Crit
-                } else if temp_big <= TEMP_WARN_OFF {
+                } else if temp_big <= TEMP_WARN_OFF && !predict_warn {
+                    // The predictive latch must clear too. Early WARN fires
+                    // below 82°C, so without this guard the very next tick
+                    // would drop straight back to Game and flap every second.
                     DaemonState::Game
                 } else {
-                    DaemonState::Warn // Stay warn between 82°C and 85°C
+                    DaemonState::Warn // Stay warn until both raw and forecast are cool
                 }
             }
             DaemonState::Crit => {

@@ -12,6 +12,7 @@ use crate::sysfs::{log_line, run_cmd};
 
 const DIR: &str = "/data/adb/secreto_space";
 const WHITELIST_PATH: &str = "/data/adb/secreto_space/sleep_whitelist.list";
+const WHITELIST_SEEDED_PATH: &str = "/data/adb/secreto_space/sleep_whitelist.seeded";
 const ENABLED_PATH: &str = "/data/adb/secreto_space/sleep_enabled";
 const GAMES_LIST_PATH: &str = "/data/adb/secreto_space/games.list";
 const CUSTOM_GAMES_PATH: &str = "/data/adb/secreto_space/custom_games.list";
@@ -37,8 +38,62 @@ const ALWAYS_PROTECTED: &[&str] = &[
     "com.secreto.space",
 ];
 
+/// Seeded into the whitelist on first use. These are the apps whose sudden
+/// force-stop is most likely to cost the user something real: OTP codes,
+/// messages, and payments. Unlike [`ALWAYS_PROTECTED`] they stay editable from
+/// the console - a user who wants every last byte of RAM back can remove them.
+const DEFAULT_WHITELIST: &[&str] = &[
+    // Authenticators: losing one mid-game can lock the user out of an account.
+    "com.google.android.apps.authenticator2",
+    "com.google.android.apps.authenticator",
+    // Messaging and mail: notifications must survive a game session.
+    "com.whatsapp",
+    "org.telegram.messenger",
+    "com.facebook.orca",
+    "com.discord",
+    "com.google.android.gm",
+    // Payments on this device.
+    "com.shopeepay.id",
+    // Platform services other apps depend on.
+    "com.google.android.safetycore",
+    "com.google.ar.core",
+];
+
 fn ensure_dir() {
     let _ = fs::create_dir_all(DIR);
+}
+
+/// Create the whitelist with safe defaults on first read. Doing it here rather
+/// than at install time means an existing user's hand-edited list is never
+/// overwritten, and a fresh install gets protection without extra setup.
+fn ensure_whitelist() {
+    // Seed once, ever. An older install can already have an empty whitelist
+    // file (a header line and nothing else); treating mere existence as
+    // "user configured" would silently skip protection on exactly the devices
+    // that have been running since before defaults existed.
+    if fs::metadata(WHITELIST_SEEDED_PATH).is_ok() {
+        return;
+    }
+    ensure_dir();
+    let existing = fs::read_to_string(WHITELIST_PATH).unwrap_or_default();
+    let has_entries = existing.lines().any(|l| {
+        let line = l.trim();
+        !line.is_empty() && !line.starts_with('#') && line.contains('.')
+    });
+    if !has_entries {
+        let mut body = String::from("# Apps that keep running during a game session\n");
+        for pkg in DEFAULT_WHITELIST {
+            body.push_str(pkg);
+            body.push('\n');
+        }
+        if let Err(e) = fs::write(WHITELIST_PATH, body) {
+            log_line(&format!("session: cannot seed whitelist: {}", e));
+            return;
+        }
+    }
+    // A user who later clears the list is respected: the marker keeps us from
+    // restoring defaults over their choice.
+    let _ = fs::write(WHITELIST_SEEDED_PATH, b"1\n");
 }
 
 /// Sleep is on by default: a game space that leaves 25 apps awake is not a
@@ -57,6 +112,7 @@ pub fn set_enabled(on: bool) -> Result<(), String> {
 }
 
 pub fn whitelist() -> Vec<String> {
+    ensure_whitelist();
     let raw = fs::read_to_string(WHITELIST_PATH).unwrap_or_default();
     raw.lines()
         .map(|l| l.trim())

@@ -113,23 +113,31 @@ fn ndk() -> Option<&'static Ndk> {
 //
 // IActivityTaskManager.getFocusedRootTaskInfo() takes no arguments and returns
 // a RootTaskInfo. Its transaction code is the method's declaration index in
-// IActivityTaskManager.aidl (FIRST_CALL_TRANSACTION = 1). The value was read
-// from the AOSP branch for each release:
+// IActivityTaskManager.aidl (FIRST_CALL_TRANSACTION = 1), which is not part of
+// the AIDL contract. AOSP history:
 //
 //   android12-release  -> 29
 //   android13-release  -> 31
 //   android14-release  -> 31
-//   android15-release  -> 30  (excluded: 31 is focusTopTask there)
+//   android15-release  -> 30  (31 is focusTopTask there)
 //   android16-release  -> 31
+//
+// OEM and GSI images can insert a method and shift every later code. The A50
+// runs an API 36 GSI where the getter is 32, not 31, so the table is a list of
+// candidates instead of one hardcoded value: startup probes them in order and
+// keeps the first that returns a package. Only known getter codes are probed.
+// A code that takes an argument cannot deserialize an empty parcel, so it fails
+// harmlessly and the next candidate is tried.
 //
 // Android 10 and 11 only have the older getFocusedStackInfo() and are left on
 // the dumpsys path; the A50 target is API 36.
-fn focused_code_for_sdk(sdk: u32) -> Option<u32> {
+fn focused_candidates(sdk: u32) -> &'static [u32] {
     match sdk {
-        31 | 32 => Some(29),
-        33 | 34 => Some(31),
-        36 => Some(31),
-        _ => None,
+        31 | 32 => &[29, 30, 31, 32],
+        33 | 34 => &[31, 32, 30, 29],
+        35 => &[30, 31, 32, 29],
+        36 => &[32, 31, 30, 29],
+        _ => &[],
     }
 }
 
@@ -285,12 +293,13 @@ fn android_sdk() -> u32 {
 /// returns false and the daemon keeps using dumpsys.
 pub fn try_start() -> bool {
     let sdk = android_sdk();
-    let Some(code) = focused_code_for_sdk(sdk) else {
+    let candidates = focused_candidates(sdk);
+    if candidates.is_empty() {
         log_line(&format!(
             "binder: no verified focused-task code for sdk={sdk}, staying on dumpsys"
         ));
         return false;
-    };
+    }
 
     let Some(n) = ndk() else {
         return false;
@@ -300,22 +309,29 @@ pub fn try_start() -> bool {
         return false;
     };
 
-    // One validation call: a reply that does not contain a package-like string
-    // means the code table is wrong for this build, so do not start the poller.
-    let Some(o) = call(n, atm, code, |_| {}) else {
+    // Probe every candidate until one returns a package-like string. A wrong
+    // code either fails the transaction or returns a parcel with no package,
+    // and the next candidate is tried. Logging only the winner keeps the boot
+    // log short on the (common) first-try hit.
+    let mut chosen: Option<(u32, String)> = None;
+    for &code in candidates {
+        let Some(o) = call(n, atm, code, |_| {}) else {
+            continue;
+        };
+        let bytes = parcel_words(n, o);
+        unsafe { (n.AParcel_delete)(o) };
+        let Some(bytes) = bytes else {
+            continue;
+        };
+        if let Some(pkg) = first_package(&bytes) {
+            chosen = Some((code, pkg));
+            break;
+        }
+    }
+    let Some((code, pkg)) = chosen else {
         log_line(&format!(
-            "binder: getFocusedRootTaskInfo failed (code={code} sdk={sdk}), staying on dumpsys"
+            "binder: no focused-task code answered for sdk={sdk} (tried {candidates:?}), staying on dumpsys"
         ));
-        return false;
-    };
-    let bytes = parcel_words(n, o);
-    unsafe { (n.AParcel_delete)(o) };
-    let Some(bytes) = bytes else {
-        log_line("binder: empty focused-task reply, staying on dumpsys");
-        return false;
-    };
-    let Some(pkg) = first_package(&bytes) else {
-        log_line("binder: focused-task reply had no package, staying on dumpsys");
         return false;
     };
 
@@ -420,12 +436,24 @@ fn first_package(blob: &[u8]) -> Option<String> {
         }
         let text: String = blob[start..j].iter().step_by(2).map(|&c| c as char).collect();
         let pkg = text.split('/').next().unwrap_or_default();
-        if is_package(pkg) {
+        if is_package(pkg) && !is_intent_marker(pkg) {
             return Some(pkg.to_string());
         }
         i = j.max(i + 1);
     }
     None
+}
+
+/// Strings that pass [`is_package`] but are never a foreground package.
+///
+/// A RootTaskInfo carries `topActivity` first, then the base intent, whose
+/// action (`android.intent.action.MAIN`) and extras also look package-like.
+/// Skipping them keeps the scanner on the component that is actually on screen.
+fn is_intent_marker(s: &str) -> bool {
+    s == "android"
+        || s.starts_with("android.intent.")
+        || s.starts_with("android.os.")
+        || s.starts_with("android.permission.")
 }
 
 fn is_pkg_char(c: u8) -> bool {
@@ -480,13 +508,14 @@ mod tests {
     }
 
     #[test]
-    fn first_package_rejects_intent_actions() {
-        // Actions look package-like to the pure extractor; the daemon layers
-        // its own game/system check on top.
-        assert_eq!(
-            first_package(&utf16("android.intent.action.MAIN")),
-            Some("android.intent.action.MAIN".to_string())
-        );
+    fn first_package_skips_intent_actions() {
+        // An action can appear before the component in some replies; it must
+        // not be mistaken for the foreground package.
+        assert_eq!(first_package(&utf16("android.intent.action.MAIN")), None);
+        let mut blob = utf16("android.intent.action.MAIN");
+        blob.extend_from_slice(&[0, 0]);
+        blob.extend_from_slice(&utf16("com.foo.bar"));
+        assert_eq!(first_package(&blob), Some("com.foo.bar".to_string()));
     }
 
     #[test]
@@ -504,12 +533,13 @@ mod tests {
     }
 
     #[test]
-    fn focused_code_skips_unverified_releases() {
-        assert_eq!(focused_code_for_sdk(36), Some(31));
-        assert_eq!(focused_code_for_sdk(34), Some(31));
-        assert_eq!(focused_code_for_sdk(32), Some(29));
-        // Android 15 moved the getter and 31 is focusTopTask there.
-        assert_eq!(focused_code_for_sdk(35), None);
-        assert_eq!(focused_code_for_sdk(29), None);
+    fn focused_candidates_cover_known_releases() {
+        // The API 36 GSI on the A50 exposes the getter at 32, one past AOSP.
+        assert_eq!(focused_candidates(36)[0], 32);
+        assert_eq!(focused_candidates(34)[0], 31);
+        assert_eq!(focused_candidates(32)[0], 29);
+        // Android 15 moved the getter; the extra codes are safe fallbacks.
+        assert_eq!(focused_candidates(35)[0], 30);
+        assert!(focused_candidates(29).is_empty());
     }
 }

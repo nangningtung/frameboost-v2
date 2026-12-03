@@ -51,10 +51,23 @@ const MIN_SAMPLES: usize = 4;
 /// SMOOTHING_ALPHA: responsive but not twitchy.
 const SMOOTH_ALPHA: f64 = 0.3;
 
+/// Once the forecast crosses the early-WARN threshold it must fall this far
+/// below before the latch clears. Without it a forecast hovering around 80A0C
+/// flips the daemon Game -> Warn -> Game on consecutive ticks, and every flip
+/// re-applies a profile.
+const PREDICT_HYSTERESIS: u32 = 3_000;
+
+/// Physics sanity ceiling. The decision only needs ">= 80A0C"; projecting a
+/// noisy gradient to 159A0C is mathematically valid but destroys trust in the
+/// signal and produces alarming log lines.
+const FORECAST_CEILING: u32 = TEMP_PREDICT_WARN + 15_000;
+
 struct Predictor {
     samples: VecDeque<(Instant, u32)>,
     /// Smoothed gradient in mC/s. Updated incrementally.
     gradient_ema: f64,
+    /// Hysteretic early-WARN latch, see [`PREDICT_HYSTERESIS`].
+    warn_latched: bool,
 }
 
 impl Predictor {
@@ -64,6 +77,7 @@ impl Predictor {
         Predictor {
             samples: s,
             gradient_ema: 0.0,
+            warn_latched: false,
         }
     }
 
@@ -98,12 +112,26 @@ impl Predictor {
         // Dampen long-horizon extrapolation so we don't over-react.
         let damp = 1.0 / (1.0 + horizon_s * 0.01);
         let predicted = temp1 as f64 + self.gradient_ema * horizon_s * damp;
-        Some(predicted.max(0.0) as u32)
+        Some((predicted.max(0.0) as u32).min(FORECAST_CEILING))
+    }
+
+    /// Schmitt trigger for the forecast. Returns true only on the rising edge
+    /// (for one-shot logging); the caller returns the latched value itself so
+    /// the daemon's state machine sees a stable signal.
+    fn update_latch(&mut self, predicted: u32) -> bool {
+        let was = self.warn_latched;
+        if predicted >= TEMP_PREDICT_WARN {
+            self.warn_latched = true;
+        } else if predicted.saturating_add(PREDICT_HYSTERESIS) <= TEMP_PREDICT_WARN {
+            self.warn_latched = false;
+        }
+        !was && self.warn_latched
     }
 
     fn reset(&mut self) {
         self.samples.clear();
         self.gradient_ema = 0.0;
+        self.warn_latched = false;
     }
 }
 
@@ -112,28 +140,30 @@ static PREDICTOR: Mutex<Option<Predictor>> = Mutex::new(None);
 /// Feed a tick's temperature to the predictor and return the early-WARN
 /// decision.
 ///
-/// Returns `true` when the forecast crosses `TEMP_PREDICT_WARN` while the raw
-/// temperature is still below the reactive `TEMP_WARN_ON` threshold. The
-/// daemon uses this to enter WARN one step early.
+/// Returns `true` while the forecast is above `TEMP_PREDICT_WARN` (with
+/// hysteresis) and the raw temperature is still below the reactive
+/// `TEMP_WARN_ON` threshold. The daemon latches WARN on this signal and must
+/// wait for it to clear before returning to Game; a continuous `true` while
+/// latched is what keeps that state stable.
 pub fn predict_early_warn(temp_mc: u32, reactive_warn_on: u32) -> bool {
     let mut guard = PREDICTOR.lock().unwrap();
     let p = guard.get_or_insert_with(Predictor::new);
-    let predicted = match p.observe(temp_mc) {
-        Some(v) => v,
-        None => return false,
+    let Some(predicted) = p.observe(temp_mc) else {
+        // Not enough history yet. Keep the latch as-is rather than silently
+        // dropping an active early-WARN on a single gap in readings.
+        return p.warn_latched;
     };
     if temp_mc >= reactive_warn_on {
-        // The reactive path already covers this; no need to duplicate.
+        // The reactive path already covers this; no need to duplicate the log.
         return false;
     }
-    if predicted >= TEMP_PREDICT_WARN {
+    if p.update_latch(predicted) {
         log_line(&format!(
             "thermal: predict early WARN (now={}mC forecast={}mC grad={:.0}mC/s)",
             temp_mc, predicted, p.gradient_ema
         ));
-        return true;
     }
-    false
+    p.warn_latched
 }
 
 /// Drop the predictor history. Called when a session ends so the next game
@@ -249,5 +279,23 @@ mod tests {
     fn predict_early_warn_resets() {
         reset();
         assert!(!predict_early_warn(40_000, 87_000));
+    }
+
+    #[test]
+    fn forecast_latch_has_hysteresis_and_fires_once() {
+        let mut p = Predictor::new();
+        assert!(!p.update_latch(79_000));
+        assert!(p.update_latch(80_000), "rising edge fires once");
+        assert!(!p.update_latch(80_500), "still latched, no repeat log");
+        assert!(!p.update_latch(78_000), "inside the hysteresis band, still latched");
+        assert!(!p.update_latch(77_000), "falling edge clears silently");
+        assert!(!p.warn_latched);
+        assert!(p.update_latch(80_000), "can fire again after clearing");
+    }
+
+    #[test]
+    fn forecast_ceiling_is_physically_plausible() {
+        assert!(FORECAST_CEILING > TEMP_PREDICT_WARN);
+        assert!(FORECAST_CEILING <= 100_000, "a 159C forecast is nonsense");
     }
 }

@@ -1064,9 +1064,26 @@ fn report_from_csv(stem: &str, rows: &[CsvRow], duration: u64) -> SessionReport 
         .fold(0.0_f64, f64::max);
     let bat: Vec<i32> = rows.iter().map(|r| r.battery).filter(|v| *v >= 0).collect();
     let started_at = epoch_from_stem(stem).unwrap_or(0);
+    let pkg = pkg_from_stem(stem);
+    // `recover()` summarises orphan CSVs before it removes the session journal,
+    // so the journal still knows the preset and how many apps were slept. The
+    // CSV alone cannot answer either, which is why the old recovery report had
+    // an empty preset and zero slept apps.
+    #[derive(Deserialize)]
+    struct Journal {
+        pkg: String,
+        preset: String,
+        slept: usize,
+    }
+    let (preset, slept) = fs::read_to_string(STATE_PATH)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Journal>(&s).ok())
+        .filter(|j| j.pkg == pkg)
+        .map(|j| (j.preset, j.slept))
+        .unwrap_or_default();
     SessionReport {
-        pkg: pkg_from_stem(stem),
-        preset: String::new(),
+        pkg,
+        preset,
         started_at,
         ended_at: started_at.saturating_add(duration),
         duration_s: duration,
@@ -1080,7 +1097,7 @@ fn report_from_csv(stem: &str, rows: &[CsvRow], duration: u64) -> SessionReport 
         max_temp_c: round1(max_temp),
         battery_start: bat.first().copied().unwrap_or(-1),
         battery_end: bat.last().copied().unwrap_or(-1),
-        slept_apps: 0,
+        slept_apps: slept,
         reason: "recovered".to_string(),
         throttle_events: 0,
     }
