@@ -1215,8 +1215,13 @@ pub fn record_stop() -> RecordStatus {
         exported,
         message: if exported {
             format!("Exported {} samples", rows)
+        } else if rows == 0 {
+            "No samples recorded; nothing to export".to_string()
         } else {
-            format!("Recording too short (<{}s), discarded", MIN_EXPORT_SECONDS)
+            format!(
+                "Export skipped: under {}s or write failed (see daemon log)",
+                MIN_EXPORT_SECONDS
+            )
         },
     }
 }
