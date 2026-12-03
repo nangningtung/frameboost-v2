@@ -701,6 +701,15 @@ fn handle_client(
     } else if let Some(stem) = req.strip_prefix("session_export_delete ") {
         let ok = crate::session::export_delete(stem.trim());
         format!(r#"{{"status":"{}"}}"#, if ok { "ok" } else { "not_found" })
+    } else if req == "session_retention" {
+        crate::session::apply_retention_now();
+        let entries = crate::session::export_list("");
+        let bytes: u64 = entries.iter().map(|e| e.size).sum();
+        format!(
+            r#"{{"status":"ok","count":{},"bytes":{}}}"#,
+            entries.len(),
+            bytes
+        )
     } else if req == "binder_status" {
         serde_json::to_string(&crate::binder::status()).unwrap_or_default()
     } else if req == "get_render_scale" {
@@ -771,6 +780,9 @@ fn handle_client(
             let preset = crate::profile::GameProfile::for_package(&pkg).preset;
             let fresh = crate::session::start(&pkg, &preset);
             if fresh {
+                // An explicit start (console "Play") overrides a manual pause
+                // left by a previous "End session".
+                crate::daemon::pause_current("");
                 crate::session::sleep_background(&pkg);
             }
             format!(

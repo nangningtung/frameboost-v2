@@ -648,9 +648,28 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 }
 
 /// Sanitize a package name for use in a filename.
+///
+/// A dot is only safe between two name characters. Keeping every dot let
+/// `../etc/passwd` become `.._etc_passwd`, which still walks out of the export
+/// directory on the next `open`. Package dots always sit between name chars,
+/// so the stricter rule preserves every real package name.
 fn safe_name(pkg: &str) -> String {
-    pkg.chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '.' { c } else { '_' })
+    let chars: Vec<char> = pkg.chars().collect();
+    chars
+        .iter()
+        .enumerate()
+        .map(|(i, &c)| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c
+            } else if c == '.' {
+                let name_char = |x: char| x.is_ascii_alphanumeric() || x == '_';
+                let prev_ok = i > 0 && name_char(chars[i - 1]);
+                let next_ok = i + 1 < chars.len() && name_char(chars[i + 1]);
+                if prev_ok && next_ok { '.' } else { '_' }
+            } else {
+                '_'
+            }
+        })
         .collect()
 }
 
@@ -972,6 +991,12 @@ pub fn export_delete(stem: &str) -> bool {
         removed = true;
     }
     removed
+}
+
+/// Run a retention pass on demand. Exposed for diagnostics and for the
+/// on-device stress test; `finalize` and crash recovery call the same rule.
+pub fn apply_retention_now() {
+    apply_retention();
 }
 
 /// Global retention: newest 30 sessions or 20 MB, delete the oldest.
@@ -1474,8 +1499,12 @@ mod tests {
     fn safe_name_keeps_dots_and_alnum() {
         assert_eq!(safe_name("com.foo.bar"), "com.foo.bar");
         assert_eq!(safe_name("com.foo_bar.baz"), "com.foo_bar.baz");
-        // Slashes and other dangerous chars are replaced.
+        // Slashes and other dangerous chars are replaced. A dot only survives
+        // between name characters, so no `..` can reach the path builder.
         assert_eq!(safe_name("../etc/passwd"), "___etc_passwd");
+        assert_eq!(safe_name(".."), "__");
+        assert_eq!(safe_name("a..b"), "a__b");
+        assert_eq!(safe_name(".hidden"), "_hidden");
     }
 
     #[test]

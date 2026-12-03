@@ -122,13 +122,21 @@ impl AutoDaemon {
         // foreground; otherwise keep-alive would undo the restore in 5s.
         {
             let mut paused = PAUSED_PKG.lock().unwrap_or_else(|e| e.into_inner());
-            if !paused.is_empty() && *paused != fg {
+            // The console is the control surface where "End session" is
+            // pressed. Clearing the pause just because the user is still
+            // looking at the console made the daemon immediately start a new
+            // session after every explicit end. A real exit (launcher, another
+            // app) still clears it.
+            if !paused.is_empty() && *paused != fg && fg != "com.secreto.space" {
                 paused.clear();
             }
         }
         let paused = {
             let p = PAUSED_PKG.lock().unwrap_or_else(|e| e.into_inner());
-            !p.is_empty() && *p == fg
+            // A manual end issued from the console must keep the game paused
+            // while the console stays in front, otherwise the console
+            // exemption below re-arms the session immediately.
+            !p.is_empty() && (*p == fg || fg == "com.secreto.space")
         };
 
         // A paused game drops to Idle on this very tick. Waiting for the
@@ -177,6 +185,13 @@ impl AutoDaemon {
                 if self.miss_count >= TRANSITION_MISSES {
                     self.current_game.clear();
                 }
+            } else if fg == "com.secreto.space" && !self.current_game.is_empty() {
+                // The console is this session's own control surface: the
+                // Export / Start recording / End session buttons live there.
+                // Treating it as a normal third-party app let the short
+                // debounce tear the session down the moment the user opened
+                // the console, making the export button impossible to use.
+                self.miss_count = 0;
             } else if GameDetector::is_system_pkg(&fg) {
                 // Real launcher / system UI → instant exit
                 self.miss_count = DEBOUNCE_MISSES;
