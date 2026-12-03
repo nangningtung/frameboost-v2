@@ -47,7 +47,16 @@ This module is device locked on purpose. `customize.sh` aborts the install and
 - **Capability probe**: the System tab shows what the ROM really supports (GSI or One UI,
   GOS, sleep primitive, `wm size`, cpuset, root, SELinux) instead of pretending.
 - **Four tabs**: Games, Session, Policy, System.
-- **Wide thermal hysteresis**: warn 87C, recover 82C, critical 92C.
+- **Wide thermal hysteresis**: warn 87C, recover 82C, critical 92C, plus a latched
+  gradient forecast (80C in, 77C out, capped at 95C) that logs only on entry.
+- **Native foreground detection**: probes the `getFocusedRootTaskInfo` transaction
+  code at startup instead of trusting one hardcoded value; the API 36 GSI uses 32.
+  Falls back to `dumpsys` only when no candidate answers.
+- **Session export**: per-second CSV plus atomic JSON summary (30 s minimum), 30-session
+  / 20 MiB retention, filename in local time, `-1` for missing values, and recovery of
+  an interrupted recording into an `incomplete:true` export.
+- **Safer sleep defaults**: OTP, messaging and payment apps are whitelisted on first
+  run; the list stays editable from the console.
 
 ## Requirements
 
@@ -99,6 +108,29 @@ lists from `/data/adb/a50_frameboost/` into `/data/adb/secreto_space/`, removes
 the old module directory, uninstalls `com.a50.frameboost.hud`, and deletes the
 old runtime files. Reboot once after installing so the new module takes over.
 
+## Verification on device
+
+The Rust unit tests are cross-compiled for Android and executed on the phone, not just
+`--no-run`:
+
+```powershell
+cd secretod
+cargo test --no-run --target aarch64-linux-android
+# push target/aarch64-linux-android/debug/build/secretod/*/out/secretod-* to the
+# device as /data/local/tmp/secretod-tests, chmod 755, then run it there
+```
+
+Two end-to-end scripts cover what unit tests cannot:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\test-recorder.ps1 -Serial <adb-target>
+powershell -ExecutionPolicy Bypass -File .\test-retention.ps1 -Serial <adb-target>
+```
+
+`test-recorder.ps1` exercises export → short-segment drop → `kill -9` recovery.
+`test-retention.ps1` creates 35 exports and checks both the 30-session and 20 MiB caps.
+Both restore the device state when they finish. Run `smoke-test.ps1` after deployment.
+
 ## Notes
 
 - `sepolicy.rule` ships the four `priv_app` IPC rules, so the module runs on an enforcing kernel without switching SELinux to permissive.
@@ -107,3 +139,6 @@ old runtime files. Reboot once after installing so the new module takes over.
 - User data lives in `/data/adb/secreto_space/` and is never overwritten by updates.
 - `disabled_games.list` hides games removed from the UI. Clear the file to show them again.
 - `frameboost_v2_gsi_stock_ui_ux.html` is a legacy visual reference, not shipped in the ZIP.
+- The console counts as part of an active session: opening it to press Export no longer
+  ends the game session. `End session & restore` keeps it ended until Play is used again.
+- Full change log and measurements: `PROJECT_REPORT.md`, sections 15 and 16.

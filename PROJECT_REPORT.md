@@ -1276,3 +1276,92 @@ platform sendiri mengembalikan 2314000.
 - `SecretoSpace-v0.1.1-A50.zip` - 648.655 byte (APK 0.1.1, daemon baru, `sepolicy.rule`).
 - ZIP 0.1.1 baru menggantikan 0.1.0 di working tree; riwayat ZIP 0.1.0 tetap ada di Git.
 - Branch: `feat/manager-game-space`.
+
+## 16. Rilis 0.1.1 (lanjutan, 2026-12-03, recorder/export & verifikasi perangkat)
+
+### 16.1 Recorder streaming ala AZenith
+
+`session.rs` kini menulis CSV per detik (flush tiap 5 baris), lalu menutup sesi dengan
+JSON atomik (`tmp` + rename). Aturan yang dipakai:
+
+- segmen di bawah 30 detik dibuang, bukan diekspor;
+- retensi global: 30 sesi terbaru **atau** 20 MiB, hapus yang tertua;
+- nama file `<pkg>_<yyyyMMdd>_<HHmmss>` memakai waktu lokal (`localtime_r`/`mktime`,
+  fallback `civil_from_days` murni Rust);
+- nilai tidak tersedia ditulis `-1`, bukan angka palsu;
+- CSV yatim (daemon di-`kill -9` saat rekam) dipulihkan jadi JSON `incomplete:true`
+  dengan `reason:"recovered"`; `preset` dan `slept_apps` diambil dari journal sesi;
+- rute IPC `session_record start|stop|status` terpisah dari rute capture;
+- WebUI tombol **Export now / Start recording**, penampil JSON v2 dengan badge
+  `incomplete`, dan daftar export dari `.json` yang sudah final.
+
+### 16.2 Deteksi foreground native di GSI
+
+Tabel kode transaksi `IActivityTaskManager.getFocusedRootTaskInfo()` di-hardcode untuk
+AOSP (31 di API 36). GSI A50 ternyata menempatkan getter di **32**. Kode diubah jadi
+daftar kandidat yang di-probe saat startup dan divalidasi terhadap paket foreground
+sungguhan; string aksi Intent (`android.intent.action.*`) tidak lagi dianggap paket.
+
+Hasil di perangkat: `{"native":true,"code":32,"foreground":"com.mobile.legends","sdk":36}`.
+Daemon tidak lagi `fork` + `dumpsys` tiap detik.
+
+### 16.3 Prediktor thermal berhenti berflap
+
+Akar masalah: early-WARN dipicu di 80 °C, tetapi state `Warn` langsung kembali ke
+`Game` saat suhu ≤82 °C. Sesi 51 detik mengalami transisi `Game ↔ Warn` tiap tick dan
+re-apply profil berulang — ini yang sebenarnya merusak metrik, bukan game-nya.
+
+Perbaikan:
+
+- latch histeresis Schmitt: menyala saat forecast ≥80 °C, mati hanya saat ≤77 °C;
+- forecast di-clamp ke 95 °C (dulu sempat tercatat 159 °C dari gradien bising);
+- log hanya pada rising edge;
+- state `Warn` baru kembali ke `Game` kalau suhu **dan** prediksi sudah dingin.
+
+| Metrik · sesi MLBB | Sebelum | Sesudah |
+|---|---|---|
+| rata-rata FPS | 27,4 | 58,6 |
+| 1% low | 1,8 fps | 30,3 fps |
+| jank | 8,8% | 2,2% |
+| transisi state | tiap detik | 4 kal per ~90 detik |
+
+### 16.4 Sleep app lebih aman
+
+Sebelumnya 34 aplikasi di-force-stop termasuk Authenticator, WhatsApp dan ShopeePay.
+`apps.rs` kini men-seed whitelist sekali saja (marker `sleep_whitelist.seeded`) berisi
+OTP/chat/payment dan layanan platform. Kandidat turun **34 → 27**. Whitelist tetap
+bisa diedit dari console; marker mencegah default menimpa pilihan user kemudian.
+
+### 16.5 Console sebagai permukaan kontrol sesi
+
+Tombol Export berada di console, tetapi membuka console dulu mengakhiri sesi — jadi
+tombol itu mustahil dipakai. Daemon kini mengecualikan `com.secreto.space` dari deteksi
+keluar game, menjaga pause setelah `End session`, dan `session_start` menghapus pause
+lama. Alur `game → console → Export → End` sekarang berfungsi dan tidak restart.
+
+### 16.6 Bug yang ketemu karena test benar-benar dijalankan
+
+Binary unit test cross-compiled di-push dan dijalankan di perangkat (`--target
+aarch64-linux-android`). Dari 42 test, satu gagal: `safe_name` mempertahankan semua
+titik, sehingga `../etc/passwd` menjadi `.._etc_passwd` dan masih bisa keluar dari
+folder export. Sekarang titik hanya dipertahankan di antara karakter nama.
+
+### 16.7 Verifikasi final
+
+| Cek | Hasil |
+|---|---|
+| Unit test di perangkat | **42/42 PASS** |
+| `test-recorder.ps1` | **18/18 PASS** (export 37 sampel, segmen 7 dtk dibuang, `kill -9` pulih dengan preset) |
+| `test-retention.ps1` | 35 file → 30; 35 × 900 KB → 23 file / 20.703.105 byte (≤20 MiB) |
+| WebView asli (CDP) | tombol **Export now** → `Exported 43 samples`, 0 error JS |
+| Binder | `native:true`, `code:32`, `sdk:36` |
+| SELinux | `Enforcing`, 0 AVC denial untuk `secreto` |
+| Smoke test | **PASS** (state IDLE, modul 0.1.1, 0 keepalive error) |
+
+### 16.8 Artefak & Git
+
+- `secretod` 733.712 byte, SHA256 `47687762…F031C`.
+- `SecretoSpace.apk` 116.855 byte.
+- `SecretoSpace-v0.1.1-A50.zip` 682.373 byte, SHA256 `295750D8…E41A`.
+- Commit `d1cd4f1`, `a7ca443`, `d62c478`, `784492a` — semua sudah di-push ke
+  `origin/feat/manager-game-space`.
