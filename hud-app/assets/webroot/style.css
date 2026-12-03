@@ -2644,11 +2644,17 @@ button:disabled,
 
 .session-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
 .session-actions .hud-btn {
-  flex: 1;
+  flex: 1 1 calc(50% - 4px);
+}
+
+/* Ending a session is destructive and reads long; give it its own row. */
+.session-actions .hud-btn.danger {
+  flex-basis: 100%;
 }
 
 .sleep-whitelist {

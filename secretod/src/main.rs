@@ -751,6 +751,13 @@ fn handle_client(
         }
     } else if let Some(rest) = req.strip_prefix("set_global_preset ") {
         crate::powercfg::set_global(rest.trim())
+    } else if let Some(rest) = req.strip_prefix("session_record") {
+        let out = match rest.trim() {
+            "start" => crate::session::record_start(),
+            "stop" => crate::session::record_stop(),
+            _ => crate::session::record_status(),
+        };
+        serde_json::to_string(&out).unwrap_or_default()
     } else if let Some(rest) = req.strip_prefix("session_start") {
         let arg = rest.trim();
         let pkg = if arg.is_empty() {

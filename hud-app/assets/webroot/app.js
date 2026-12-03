@@ -1,4 +1,4 @@
-// Secreto Space Console - Controller logic v0.1.1-ui23
+// Secreto Space Console - Controller logic v0.1.1-ui24
 (function () {
   "use strict";
 
@@ -58,6 +58,7 @@
   const sessionLast = document.getElementById("session-last");
   const btnSessionWake = document.getElementById("btn-session-wake");
   const btnSessionEnd = document.getElementById("btn-session-end");
+  const btnSessionExport = document.getElementById("btn-session-export");
   const sleepBadge = document.getElementById("sleep-badge");
   const sleepDesc = document.getElementById("sleep-desc");
   const btnSleepToggle = document.getElementById("btn-sleep-toggle");
@@ -306,8 +307,20 @@
     return `${Math.floor(m / 60)}h ${m % 60}m`;
   }
 
+  let currentSession = {};
+
   function renderSession(sess, sleeping) {
     const active = !!sess.active;
+    currentSession = sess || {};
+    const recording = !!currentSession.recording;
+    if (btnSessionExport) {
+      btnSessionExport.classList.toggle("hidden", !active);
+      btnSessionExport.textContent = recording ? "Export now" : "Start recording";
+      btnSessionExport.disabled = !active;
+      btnSessionExport.title = recording
+        ? "Stop recording and write the summary JSON"
+        : "Start a new recording segment";
+    }
     const sessionStatusDot = document.getElementById("session-status-dot");
     const sessionMiniCover = document.getElementById("session-mini-cover");
     const sessionGameTitle = document.getElementById("session-title");
@@ -350,7 +363,10 @@
     }
     if (sessionLast) {
       if (active) {
-        sessionLast.textContent = `Running ${displayGameName(sess.pkg)} on ${sess.preset || "preset"}. ${sleptCount} apps asleep.`;
+        const rec = sess.recording
+          ? `Recording ${sess.sample_rows || 0} samples.`
+          : "Recording stopped; export when ready.";
+        sessionLast.textContent = `Running ${displayGameName(sess.pkg)} on ${sess.preset || "preset"}. ${sleptCount} apps asleep. ${rec}`;
       } else if (lastSessionReport) {
         const r = lastSessionReport;
         const avg = r.avg_fps != null ? `${r.avg_fps} FPS avg` : "no FPS data";
@@ -552,7 +568,7 @@
           : "NONE";
       }
       if (!entries.length) {
-        listEl.innerHTML = '<div class="report-empty">No exports yet. Finish a session to generate one.</div>';
+        listEl.innerHTML = '<div class="report-empty">No exports yet. Record at least 30 seconds, then Export now.</div>';
       } else {
         listEl.innerHTML = entries
           .map((e) => {
@@ -570,15 +586,18 @@
               try {
                 const parsed = JSON.parse(data);
                 const summary = parsed.summary || {};
-                const samples = parsed.samples || [];
+                const samples = typeof parsed.samples === "number"
+                  ? parsed.samples
+                  : (parsed.samples || []).length;
                 alert(
                   `Export ${stem}\n` +
                     `Game: ${summary.pkg}\n` +
-                    `Preset: ${summary.preset}\n` +
+                    `Preset: ${summary.preset || "-"}\n` +
                     `Duration: ${summary.duration_s}s\n` +
-                    `Avg FPS: ${summary.avg_fps || "—"}\n` +
-                    `Samples: ${samples.length}\n` +
-                    `Max temp: ${summary.max_temp_c || 0}°C`
+                    `Avg FPS: ${summary.avg_fps != null ? summary.avg_fps : "-"}\n` +
+                    `Samples: ${samples}\n` +
+                    `Max temp: ${summary.max_temp_c || 0}°C` +
+                    (parsed.incomplete ? "\nRecovered from an interrupted recording." : "")
                 );
               } catch (e) {
                 alert("Export data unreadable.");
@@ -2614,6 +2633,30 @@
     await refreshSleepSettings();
     btnSessionEnd.textContent = "End session & restore";
     btnSessionEnd.disabled = false;
+  });
+
+  btnSessionExport?.addEventListener("click", async () => {
+    const recording = !!currentSession.recording;
+    btnSessionExport.disabled = true;
+    btnSessionExport.textContent = recording ? "EXPORTING..." : "STARTING...";
+    const raw = await sendSocketCmd(
+      recording ? "session_record stop" : "session_record start"
+    );
+    let msg = recording ? "Export requested." : "Recording started.";
+    try {
+      const j = JSON.parse(raw);
+      if (j.message) msg = j.message;
+      if (recording && j.stem) {
+        msg += j.exported ? `\nFile: ${j.stem}` : "";
+      }
+    } catch (e) {}
+    await refreshSessionReport();
+    if (selectedGamePkg) await loadGameExports(selectedGamePkg);
+    btnSessionExport.textContent = currentSession.recording
+      ? "Export now"
+      : "Start recording";
+    btnSessionExport.disabled = false;
+    alert(msg);
   });
 
   btnSessionWake?.addEventListener("click", async () => {

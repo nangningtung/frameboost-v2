@@ -8,6 +8,8 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
+use std::io::Write;
+use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -20,6 +22,22 @@ const STATE_PATH: &str = "/data/adb/secreto_space/session.json";
 const LIST_PATH: &str = "/data/adb/secreto_space/sleeping.list";
 const LAST_PATH: &str = "/data/adb/secreto_space/session_last.json";
 const HISTORY_PATH: &str = "/data/adb/secreto_space/session_history.json";
+
+/// Recordings live here. One CSV is appended every second while a recording
+/// runs and closed with a JSON summary when it stops, so a killed daemon
+/// leaves at most a partial CSV that `recover_exports` can still summarise.
+const EXPORT_DIR: &str = "/data/adb/secreto_space/exports";
+const CSV_HEADER: &str = "t,fps,ft_avg,jank_pct,cpu_temp,bat_lvl,state\n";
+
+/// The reference recorder drops stints shorter than this: a launcher bounce
+/// carries no useful signal and would only rotate the retention window.
+const MIN_EXPORT_SECONDS: u64 = 30;
+/// Retention is global, like the reference: newest 30 sessions or 20 MB.
+const RETENTION_MAX_SESSIONS: usize = 30;
+const RETENTION_MAX_BYTES: u64 = 20 * 1024 * 1024;
+/// Flush the CSV every few rows instead of every row: cheap on flash, and a
+/// crash loses at most this many seconds.
+const CSV_FLUSH_ROWS: u64 = 5;
 
 /// Sessions kept per game, and the hard cap across every game.
 const HISTORY_PER_GAME: usize = 10;
@@ -53,14 +71,35 @@ struct Active {
     battery_last: i32,
     slept: usize,
     throttle_events: u32,
-    /// Per-sample telemetry for A/B export. Each entry is one FPS measurement
-    /// window (≈1s), kept in order so the export CSV/JSON shows the full
-    /// timeline of the session.
-    samples: Vec<SampleRow>,
+    /// Live recorder for the current session, if the user has not stopped it.
+    /// The CSV is written as samples arrive; the JSON summary is written when
+    /// the recording stops.
+    rec: Option<Recorder>,
 }
 
-/// One row of the per-sample export. Stored in `Active.samples` and written to
-/// the export file at session end.
+/// One live recording segment. Kept separate from the session so the user can
+/// stop it mid-session for an early export and start a fresh segment later.
+struct Recorder {
+    stem: String,
+    csv_path: String,
+    file: fs::File,
+    started_at: u64,
+    rows: u64,
+    pending: u64,
+    /// Per-segment statistics. The session keeps its own copy for the status
+    /// card; the export summary must describe only this segment's samples.
+    fps_sum: f64,
+    fps_n: u64,
+    hist: HashMap<u32, u32>,
+    jank: u64,
+    frames: u64,
+    max_temp_mc: u32,
+    battery_start: i32,
+    battery_last: i32,
+}
+
+/// One row of the live CSV export. Built per measurement and written straight
+/// to the open file, so a long session never queues samples in memory.
 #[derive(Serialize, Clone, Debug)]
 pub struct SampleRow {
     /// Seconds since session start.
@@ -85,6 +124,27 @@ pub struct SessionInfo {
     pub p1_low: Option<f64>,
     pub jank_pct: Option<f64>,
     pub max_temp_c: f64,
+    /// Whether the live recorder is currently appending a CSV.
+    #[serde(default)]
+    pub recording: bool,
+    /// Stem of the current (or just-stopped) export, for the WebUI.
+    #[serde(default)]
+    pub export_stem: String,
+    /// Rows written in the current segment.
+    #[serde(default)]
+    pub sample_rows: u64,
+}
+
+/// Response for the `session_record` IPC route. Mirrors the reference
+/// `record_cmd` start/stop contract, but tied to the game session.
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct RecordStatus {
+    pub status: String,
+    pub recording: bool,
+    pub stem: String,
+    pub samples: u64,
+    pub exported: bool,
+    pub message: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -214,10 +274,11 @@ pub fn start(pkg: &str, preset: &str) -> bool {
     }
     finish("switch");
 
+    let started_at = epoch();
     let active = Active {
         pkg: pkg.to_string(),
         preset: preset.to_string(),
-        started_at: epoch(),
+        started_at,
         fps_sum: 0.0,
         fps_n: 0,
         hist: HashMap::new(),
@@ -228,7 +289,7 @@ pub fn start(pkg: &str, preset: &str) -> bool {
         battery_last: battery_pct(),
         slept: 0,
         throttle_events: 0,
-        samples: Vec::new(),
+        rec: Recorder::create(pkg, started_at),
     };
     write_state(&active);
     log_line(&format!("session: start pkg={} preset={}", pkg, preset));
@@ -331,30 +392,29 @@ pub fn sample(rep: &FpsReport, temp_mc: u32, battery: i32, state: &str) {
     a.max_temp_mc = a.max_temp_mc.max(temp_mc);
     a.battery_last = battery;
 
-    // Per-sample export row. Only fresh measurements (age_ms == 0) become
-    // rows, so the timeline reflects real measurement points and not reused
-    // readings between the 1s FPS ticks.
+    // Live recorder row. Only fresh measurements (age_ms == 0) become rows,
+    // so the timeline reflects real measurement points and not reused
+    // readings between the 1s FPS ticks. The row goes straight to the CSV and
+    // never accumulates in memory, matching the reference recorder.
     if rep.age_ms == 0 {
-        let t_s = epoch().saturating_sub(a.started_at);
+        let now = epoch();
         let jank_pct = if rep.window_frames > 0 {
             Some(round1((rep.jank_count as f64 * 100.0 / rep.window_frames as f64).min(100.0)))
         } else {
             None
         };
-        a.samples.push(SampleRow {
-            t_s,
-            fps: rep.fps,
-            frame_time_ms: rep.frame_time_ms,
-            jank_pct,
-            temp_c: round1(temp_mc as f64 / 1000.0),
-            battery,
-            state: state.to_string(),
-        });
-        // Cap the samples buffer: a 2-hour session at 1 sample/s is 7200 rows,
-        // which is still a small file, but a runaway measurement loop should
-        // not grow it without bound.
-        if a.samples.len() > 7200 {
-            a.samples.remove(0);
+        if let Some(rec) = a.rec.as_mut() {
+            rec.observe(rep, temp_mc, battery);
+            let row = SampleRow {
+                t_s: now.saturating_sub(rec.started_at),
+                fps: rep.fps,
+                frame_time_ms: rep.frame_time_ms,
+                jank_pct,
+                temp_c: round1(temp_mc as f64 / 1000.0),
+                battery,
+                state: state.to_string(),
+            };
+            rec.write_row(&row);
         }
     }
 }
@@ -399,6 +459,9 @@ pub fn info() -> SessionInfo {
             None
         },
         max_temp_c: round1(a.max_temp_mc as f64 / 1000.0),
+        recording: a.rec.is_some(),
+        export_stem: a.rec.as_ref().map(|r| r.stem.clone()).unwrap_or_default(),
+        sample_rows: a.rec.as_ref().map(|r| r.rows).unwrap_or(0),
     }
 }
 
@@ -509,33 +572,79 @@ pub fn suggestion(pkg: &str) -> Option<String> {
 }
 
 // ---------------------------------------------------------------------------
-// Per-sample session export
+// Session recorder / export
 // ---------------------------------------------------------------------------
 
-const EXPORT_DIR: &str = "/data/adb/secreto_space/exports";
-
-/// A serializable export file: the summary report plus the full per-sample
-/// timeline. Written as `<pkg>_<timestamp>.json`.
-#[derive(Serialize)]
-struct ExportFile {
-    summary: SessionReport,
-    samples: Vec<SampleRow>,
+/// Local calendar fields, matching bionic's `struct tm` on 64-bit Android.
+#[repr(C)]
+struct Tm {
+    tm_sec: i32,
+    tm_min: i32,
+    tm_hour: i32,
+    tm_mday: i32,
+    tm_mon: i32,
+    tm_year: i32,
+    tm_wday: i32,
+    tm_yday: i32,
+    tm_isdst: i32,
+    tm_gmtoff: i64,
+    tm_zone: *const i8,
 }
 
-/// Format the session start as a local-time stamp for the filename.
-/// The device timezone is WIB (UTC+7); the daemon log uses the same offset.
+extern "C" {
+    fn localtime_r(timep: *const i64, result: *mut Tm) -> *mut Tm;
+    fn mktime(tm: *mut Tm) -> i64;
+}
+
+/// `yyyyMMdd_HHmmss` in the device's local timezone, matching the reference
+/// recorder. `localtime_r` is used instead of a hardcoded UTC+7 so a device in
+/// another timezone still gets a readable, sortable name.
 fn stamp_for(epoch_secs: u64) -> String {
-    let local = epoch_secs + 7 * 3600;
-    let y = 1970 + (local / 31_536_000) as u64; // approximate, good enough for a filename
-    let rem = local % 31_536_000;
-    let d = rem / 86_400;
-    let rem = rem % 86_400;
-    let h = rem / 3600;
-    let m = (rem % 3600) / 60;
-    let s = rem % 60;
-    // Year is approximate (no leap-day accounting); the epoch seconds in the
-    // JSON body are authoritative. The stamp is only for human-readable sort.
-    format!("{y}{d:03}{h:02}{m:02}{s:02}")
+    let t = epoch_secs as i64;
+    let mut tm: Tm = unsafe { std::mem::zeroed() };
+    let ok = unsafe { !localtime_r(&t, &mut tm).is_null() };
+    let (y, mo, d, h, mi, s) = if ok {
+        (
+            tm.tm_year + 1900,
+            tm.tm_mon + 1,
+            tm.tm_mday,
+            tm.tm_hour,
+            tm.tm_min,
+            tm.tm_sec,
+        )
+    } else {
+        utc_parts(epoch_secs)
+    };
+    format!("{y:04}{mo:02}{d:02}_{h:02}{mi:02}{s:02}")
+}
+
+/// Pure UTC fallback for the (unlikely) localtime_r failure.
+fn utc_parts(epoch_secs: u64) -> (i32, i32, i32, i32, i32, i32) {
+    let days = (epoch_secs / 86_400) as i64;
+    let rem = epoch_secs % 86_400;
+    let (y, m, d) = civil_from_days(days);
+    (
+        y as i32,
+        m as i32,
+        d as i32,
+        (rem / 3600) as i32,
+        ((rem % 3600) / 60) as i32,
+        (rem % 60) as i32,
+    )
+}
+
+/// Howard Hinnant's days-to-civil algorithm (no leap-year approximation).
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
 /// Sanitize a package name for use in a filename.
@@ -545,49 +654,264 @@ fn safe_name(pkg: &str) -> String {
         .collect()
 }
 
-fn write_export(report: &SessionReport, samples: &[SampleRow]) {
-    let _ = fs::create_dir_all(EXPORT_DIR);
-    let stem = format!("{}_{}", safe_name(&report.pkg), stamp_for(report.started_at));
+fn is_stamp(s: &str, len: usize) -> bool {
+    s.len() == len && s.chars().all(|c| c.is_ascii_digit())
+}
 
-    // JSON: full summary + samples array.
-    let body = ExportFile {
-        summary: report.clone(),
-        samples: samples.to_vec(),
-    };
-    if let Ok(json) = serde_json::to_string_pretty(&body) {
-        let path = format!("{EXPORT_DIR}/{stem}.json");
-        if fs::write(&path, json).is_ok() {
-            log_line(&format!(
-                "export: wrote {} ({} samples)",
-                path,
-                samples.len()
-            ));
+/// `<pkg>_<yyyyMMdd>_<HHmmss>`, with the legacy `<pkg>_<digits>` fallback.
+fn pkg_from_stem(stem: &str) -> String {
+    let mut parts = stem.rsplitn(3, '_');
+    let time = parts.next().unwrap_or("");
+    let date = parts.next().unwrap_or("");
+    if let Some(head) = parts.next() {
+        if is_stamp(time, 6) && is_stamp(date, 8) {
+            return head.to_string();
+        }
+    }
+    match stem.rsplit_once('_') {
+        Some((head, tail)) if !tail.is_empty() && tail.chars().all(|c| c.is_ascii_digit()) => {
+            head.to_string()
+        }
+        _ => stem.to_string(),
+    }
+}
+
+/// Recover the recording start epoch from the filename (local time → epoch).
+fn epoch_from_stem(stem: &str) -> Option<u64> {
+    let mut parts = stem.rsplitn(3, '_');
+    let time = parts.next()?;
+    let date = parts.next()?;
+    parts.next()?;
+    if !is_stamp(time, 6) || !is_stamp(date, 8) {
+        return None;
+    }
+    let mut tm: Tm = unsafe { std::mem::zeroed() };
+    tm.tm_year = date[0..4].parse::<i32>().ok()? - 1900;
+    tm.tm_mon = date[4..6].parse::<i32>().ok()? - 1;
+    tm.tm_mday = date[6..8].parse::<i32>().ok()?;
+    tm.tm_hour = time[0..2].parse::<i32>().ok()?;
+    tm.tm_min = time[2..4].parse::<i32>().ok()?;
+    tm.tm_sec = time[4..6].parse::<i32>().ok()?;
+    tm.tm_isdst = -1;
+    let epoch = unsafe { mktime(&mut tm) };
+    if epoch > 0 {
+        Some(epoch as u64)
+    } else {
+        None
+    }
+}
+
+/// JSON summary written when a recording stops. The per-sample timeline is the
+/// CSV beside it, so only a row count is duplicated here.
+#[derive(Serialize)]
+struct ExportPayload<'a> {
+    version: u8,
+    incomplete: bool,
+    summary: &'a SessionReport,
+    samples: u64,
+}
+
+fn write_json_atomic(path: &str, body: &str) -> std::io::Result<()> {
+    let tmp = format!("{path}.tmp");
+    fs::write(&tmp, body)?;
+    fs::rename(&tmp, path)
+}
+
+fn fmt_opt(v: Option<f64>) -> String {
+    v.map(|x| round1(x).to_string()).unwrap_or_else(|| "-1".to_string())
+}
+
+impl Recorder {
+    /// Open a new CSV. The stem is local-time based; if a session started twice
+    /// in the same second, bump the timestamp until the file name is free.
+    fn create(pkg: &str, requested_start: u64) -> Option<Recorder> {
+        if fs::create_dir_all(EXPORT_DIR).is_err() {
+            log_line("export: cannot create export dir");
+            return None;
+        }
+        let safe = safe_name(pkg);
+        for bump in 0..5u64 {
+            let started_at = requested_start.saturating_add(bump);
+            let stem = format!("{}_{}", safe, stamp_for(started_at));
+            let csv_path = format!("{EXPORT_DIR}/{stem}.csv");
+            let json_path = format!("{EXPORT_DIR}/{stem}.json");
+            if Path::new(&json_path).exists() {
+                continue;
+            }
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&csv_path)
+            {
+                Ok(mut file) => {
+                    if file.write_all(CSV_HEADER.as_bytes()).is_err() {
+                        let _ = fs::remove_file(&csv_path);
+                        return None;
+                    }
+                    let _ = file.flush();
+                    log_line(&format!("export: recording {}", csv_path));
+                    return Some(Recorder {
+                        stem,
+                        csv_path,
+                        file,
+                        started_at,
+                        rows: 0,
+                        pending: 0,
+                        fps_sum: 0.0,
+                        fps_n: 0,
+                        hist: HashMap::new(),
+                        jank: 0,
+                        frames: 0,
+                        max_temp_mc: 0,
+                        battery_start: battery_pct(),
+                        battery_last: battery_pct(),
+                    });
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => {
+                    log_line(&format!("export: cannot open {}: {}", csv_path, e));
+                    return None;
+                }
+            }
+        }
+        None
+    }
+
+    /// Mirror the session statistics for this segment only.
+    fn observe(&mut self, rep: &FpsReport, temp_mc: u32, battery: i32) {
+        if rep.window_frames > 0 && rep.age_ms == 0 {
+            self.frames += rep.window_frames as u64;
+            self.jank += rep.jank_count as u64;
+            for (ms, cnt) in &rep.hist {
+                *self.hist.entry(*ms).or_insert(0) += *cnt;
+            }
+        }
+        if let Some(fps) = rep.fps {
+            if fps > 0.0 {
+                self.fps_sum += fps;
+                self.fps_n += 1;
+            }
+        }
+        self.max_temp_mc = self.max_temp_mc.max(temp_mc);
+        self.battery_last = battery;
+    }
+
+    fn write_row(&mut self, row: &SampleRow) {
+        let line = format!(
+            "{},{},{},{},{},{},{}\n",
+            row.t_s,
+            fmt_opt(row.fps),
+            fmt_opt(row.frame_time_ms),
+            fmt_opt(row.jank_pct),
+            round1(row.temp_c),
+            row.battery,
+            row.state,
+        );
+        if self.file.write_all(line.as_bytes()).is_ok() {
+            self.rows += 1;
+            self.pending += 1;
+            if self.pending >= CSV_FLUSH_ROWS {
+                let _ = self.file.flush();
+                self.pending = 0;
+            }
         }
     }
 
-    // CSV: flat per-sample rows for easy A/B diff.
-    let mut csv = String::from("t_s,fps,frame_time_ms,jank_pct,temp_c,battery,state\n");
-    for s in samples {
-        csv.push_str(&format!(
-            "{},{},{},{},{},{},{}\n",
-            s.t_s,
-            s.fps.map(|v| round1(v).to_string()).unwrap_or_default(),
-            s.frame_time_ms.map(|v| round1(v).to_string()).unwrap_or_default(),
-            s.jank_pct.map(|v| round1(v).to_string()).unwrap_or_default(),
-            s.temp_c,
-            s.battery,
-            s.state,
-        ));
+    fn report(
+        &self,
+        pkg: &str,
+        preset: &str,
+        ended_at: u64,
+        slept: usize,
+        throttle_events: u32,
+        reason: &str,
+    ) -> SessionReport {
+        let avg = if self.fps_n > 0 {
+            Some(round1(self.fps_sum / self.fps_n as f64))
+        } else {
+            None
+        };
+        SessionReport {
+            pkg: pkg.to_string(),
+            preset: preset.to_string(),
+            started_at: self.started_at,
+            ended_at,
+            duration_s: ended_at.saturating_sub(self.started_at),
+            avg_fps: avg,
+            p1_low: p1_low_from(avg, &self.hist),
+            jank_pct: if self.frames > 0 {
+                Some(round1(
+                    (self.jank as f64 * 100.0 / self.frames as f64).min(100.0),
+                ))
+            } else {
+                None
+            },
+            max_temp_c: round1(self.max_temp_mc as f64 / 1000.0),
+            battery_start: self.battery_start,
+            battery_end: self.battery_last,
+            slept_apps: slept,
+            reason: reason.to_string(),
+            throttle_events,
+        }
     }
-    let csv_path = format!("{EXPORT_DIR}/{stem}.csv");
-    let _ = fs::write(&csv_path, csv);
-
-    // Retention: keep at most 50 export files per package, newest first.
-    trim_exports(&report.pkg, 50);
 }
 
-/// List export files for a package (or all packages when `pkg` is empty),
-/// newest first. Each entry is a JSON object with the stem, size, and mtime.
+/// Close the CSV, write the summary JSON atomically, and enforce retention.
+/// Returns (stem, rows, exported). Stints below the minimum are discarded.
+fn finalize(
+    rec: Recorder,
+    pkg: &str,
+    preset: &str,
+    ended_at: u64,
+    slept: usize,
+    throttle_events: u32,
+    reason: &str,
+) -> (String, u64, bool) {
+    let report = rec.report(pkg, preset, ended_at, slept, throttle_events, reason);
+    let Recorder {
+        stem,
+        csv_path,
+        mut file,
+        rows,
+        ..
+    } = rec;
+    let _ = file.flush();
+    drop(file);
+
+    if rows == 0 || report.duration_s < MIN_EXPORT_SECONDS {
+        let _ = fs::remove_file(&csv_path);
+        log_line(&format!(
+            "export: dropped {} ({} rows, {}s < {}s)",
+            stem, rows, report.duration_s, MIN_EXPORT_SECONDS
+        ));
+        return (stem, rows, false);
+    }
+
+    let payload = ExportPayload {
+        version: 2,
+        incomplete: false,
+        summary: &report,
+        samples: rows,
+    };
+    let json_path = format!("{EXPORT_DIR}/{stem}.json");
+    let ok = match serde_json::to_string_pretty(&payload) {
+        Ok(json) => write_json_atomic(&json_path, &json).is_ok(),
+        Err(_) => false,
+    };
+    if ok {
+        apply_retention();
+        log_line(&format!(
+            "export: wrote {} ({} samples, {}s)",
+            json_path, rows, report.duration_s
+        ));
+    } else {
+        log_line(&format!("export: failed to write {}", json_path));
+    }
+    (stem, rows, ok)
+}
+
+/// List finalized exports for a package (or all packages when `pkg` is empty),
+/// newest first. Active recordings have no JSON yet and are therefore hidden.
 pub fn export_list(pkg: &str) -> Vec<ExportEntry> {
     let mut out = Vec::new();
     let Ok(rd) = fs::read_dir(EXPORT_DIR) else {
@@ -600,43 +924,32 @@ pub fn export_list(pkg: &str) -> Vec<ExportEntry> {
     };
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().to_string();
-        if !name.ends_with(".json") && !name.ends_with(".csv") {
+        let Some(stem) = name.strip_suffix(".json") else {
             continue;
-        }
+        };
         if !prefix.is_empty() && !name.starts_with(&prefix) {
             continue;
         }
-        let stem = name.trim_end_matches(".json").trim_end_matches(".csv").to_string();
-        let md = match e.metadata() {
-            Ok(m) => m,
-            Err(_) => continue,
+        let Ok(md) = e.metadata() else {
+            continue;
         };
         use std::os::unix::fs::MetadataExt;
-        // Only one entry per stem (the JSON and CSV share it).
-        if out.iter().any(|x: &ExportEntry| x.stem == stem) {
-            continue;
-        }
-        // The stem is `<safe_pkg>_<stamp>`. The stamp is the last `_`-separated
-        // field (8+ digits), so the package is everything before it. This keeps
-        // package names that contain underscores intact.
-        let pkg_guess = match stem.rsplit_once('_') {
-            Some((head, tail)) if tail.chars().all(|c| c.is_ascii_digit()) => head.to_string(),
-            _ => stem.clone(),
-        };
+        let csv_size = fs::metadata(format!("{EXPORT_DIR}/{stem}.csv"))
+            .map(|m| m.len())
+            .unwrap_or(0);
         out.push(ExportEntry {
-            stem: stem.clone(),
-            pkg: pkg_guess,
-            size: md.size(),
+            stem: stem.to_string(),
+            pkg: pkg_from_stem(stem),
+            size: md.size().saturating_add(csv_size),
             mtime: md.mtime() as u64,
         });
     }
-    // Sort newest first by mtime.
     out.sort_by(|a, b| b.mtime.cmp(&a.mtime));
     out
 }
 
-/// Read one export file as a JSON string (summary + samples). Returns None if
-/// the file does not exist or is not valid JSON.
+/// Read one export file as a JSON string (summary + sample count). Returns None
+/// if the file does not exist or is not valid JSON.
 pub fn export_read(stem: &str) -> Option<String> {
     let path = format!("{EXPORT_DIR}/{}.json", safe_name(stem));
     let raw = fs::read_to_string(&path).ok()?;
@@ -661,13 +974,20 @@ pub fn export_delete(stem: &str) -> bool {
     removed
 }
 
-fn trim_exports(pkg: &str, keep: usize) {
-    let mut entries = export_list(pkg);
-    if entries.len() <= keep {
-        return;
-    }
-    for e in entries.split_off(keep) {
-        let _ = export_delete(&e.stem);
+/// Global retention: newest 30 sessions or 20 MB, delete the oldest.
+fn apply_retention() {
+    let entries = export_list("");
+    let mut kept = 0usize;
+    let mut bytes = 0u64;
+    for e in entries {
+        let too_many = kept >= RETENTION_MAX_SESSIONS;
+        let too_big = kept > 0 && bytes.saturating_add(e.size) > RETENTION_MAX_BYTES;
+        if too_many || too_big {
+            let _ = export_delete(&e.stem);
+        } else {
+            kept += 1;
+            bytes = bytes.saturating_add(e.size);
+        }
     }
 }
 
@@ -679,8 +999,257 @@ pub struct ExportEntry {
     pub mtime: u64,
 }
 
+// ---------------------------------------------------------------------------
+// Recovery from an interrupted recording
+// ---------------------------------------------------------------------------
+
+struct CsvRow {
+    t: u64,
+    fps: f64,
+    jank: f64,
+    temp: f64,
+    battery: i32,
+}
+
+fn parse_csv_rows(csv: &str) -> Vec<CsvRow> {
+    let mut lines = csv.lines();
+    let header = lines.next().unwrap_or("");
+    let names: Vec<&str> = header.split(',').map(|s| s.trim()).collect();
+    let col = |n: &str| names.iter().position(|x| *x == n).unwrap_or(usize::MAX);
+    let (t_i, fps_i, jank_i, temp_i, bat_i) = (
+        col("t"),
+        col("fps"),
+        col("jank_pct"),
+        col("cpu_temp"),
+        col("bat_lvl"),
+    );
+    let mut out = Vec::new();
+    for line in lines {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let cols: Vec<&str> = line.split(',').collect();
+        let num = |i: usize| -> f64 {
+            cols.get(i)
+                .map(|s| s.trim())
+                .and_then(|s| s.parse::<f64>().ok())
+                .unwrap_or(-1.0)
+        };
+        out.push(CsvRow {
+            t: num(t_i).max(0.0) as u64,
+            fps: num(fps_i),
+            jank: num(jank_i),
+            temp: num(temp_i),
+            battery: num(bat_i) as i32,
+        });
+    }
+    out
+}
+
+/// Rebuild a summary from the per-second rows the live writer left behind.
+/// Without the in-memory histogram, 1% low and exact jank are unavailable;
+/// the JSON marks itself `incomplete`.
+fn report_from_csv(stem: &str, rows: &[CsvRow], duration: u64) -> SessionReport {
+    let fps: Vec<f64> = rows.iter().map(|r| r.fps).filter(|v| *v > 0.0).collect();
+    let avg = if fps.is_empty() {
+        None
+    } else {
+        Some(round1(fps.iter().sum::<f64>() / fps.len() as f64))
+    };
+    let jank: Vec<f64> = rows.iter().map(|r| r.jank).filter(|v| *v >= 0.0).collect();
+    let max_temp = rows
+        .iter()
+        .map(|r| r.temp)
+        .filter(|v| *v > 0.0)
+        .fold(0.0_f64, f64::max);
+    let bat: Vec<i32> = rows.iter().map(|r| r.battery).filter(|v| *v >= 0).collect();
+    let started_at = epoch_from_stem(stem).unwrap_or(0);
+    SessionReport {
+        pkg: pkg_from_stem(stem),
+        preset: String::new(),
+        started_at,
+        ended_at: started_at.saturating_add(duration),
+        duration_s: duration,
+        avg_fps: avg,
+        p1_low: None,
+        jank_pct: if jank.is_empty() {
+            None
+        } else {
+            Some(round1(jank.iter().sum::<f64>() / jank.len() as f64))
+        },
+        max_temp_c: round1(max_temp),
+        battery_start: bat.first().copied().unwrap_or(-1),
+        battery_end: bat.last().copied().unwrap_or(-1),
+        slept_apps: 0,
+        reason: "recovered".to_string(),
+        throttle_events: 0,
+    }
+}
+
+/// Startup-only: turn orphan CSVs (daemon killed mid-recording) into summaries.
+pub fn recover_exports() -> usize {
+    let Ok(rd) = fs::read_dir(EXPORT_DIR) else {
+        return 0;
+    };
+    let mut fixed = 0usize;
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        let Some(stem) = name.strip_suffix(".csv") else {
+            continue;
+        };
+        let json_path = format!("{EXPORT_DIR}/{stem}.json");
+        if Path::new(&json_path).exists() {
+            continue;
+        }
+        let csv_path = format!("{EXPORT_DIR}/{stem}.csv");
+        let Ok(csv) = fs::read_to_string(&csv_path) else {
+            continue;
+        };
+        let rows = parse_csv_rows(&csv);
+        let duration = rows.last().map(|r| r.t.saturating_add(1)).unwrap_or(0);
+        if duration < MIN_EXPORT_SECONDS || rows.is_empty() {
+            let _ = fs::remove_file(&csv_path);
+            continue;
+        }
+        let report = report_from_csv(stem, &rows, duration);
+        let payload = ExportPayload {
+            version: 2,
+            incomplete: true,
+            summary: &report,
+            samples: rows.len() as u64,
+        };
+        if let Ok(json) = serde_json::to_string_pretty(&payload) {
+            if write_json_atomic(&json_path, &json).is_ok() {
+                fixed += 1;
+                log_line(&format!(
+                    "export: recovered {} ({} rows, incomplete)",
+                    json_path,
+                    rows.len()
+                ));
+            }
+        }
+    }
+    if fixed > 0 {
+        apply_retention();
+    }
+    fixed
+}
+
+// ---------------------------------------------------------------------------
+// Live recording controls
+// ---------------------------------------------------------------------------
+
+pub fn record_start() -> RecordStatus {
+    let mut g = ACTIVE.lock().unwrap();
+    let Some(a) = g.as_mut() else {
+        return RecordStatus {
+            status: "idle".to_string(),
+            message: "No active session".to_string(),
+            ..Default::default()
+        };
+    };
+    if let Some(r) = a.rec.as_ref() {
+        return RecordStatus {
+            status: "ok".to_string(),
+            recording: true,
+            stem: r.stem.clone(),
+            samples: r.rows,
+            message: "Already recording".to_string(),
+            ..Default::default()
+        };
+    }
+    match Recorder::create(&a.pkg, epoch()) {
+        Some(r) => {
+            let stem = r.stem.clone();
+            a.rec = Some(r);
+            RecordStatus {
+                status: "ok".to_string(),
+                recording: true,
+                stem,
+                samples: 0,
+                exported: false,
+                message: "Recording started".to_string(),
+            }
+        }
+        None => RecordStatus {
+            status: "error".to_string(),
+            message: "Cannot create export file".to_string(),
+            ..Default::default()
+        },
+    }
+}
+
+/// Stop the live recording and write its summary. The game session stays
+/// active; this is the WebUI's "Export now".
+pub fn record_stop() -> RecordStatus {
+    let mut g = ACTIVE.lock().unwrap();
+    let Some(a) = g.as_mut() else {
+        return RecordStatus {
+            status: "idle".to_string(),
+            message: "No active session".to_string(),
+            ..Default::default()
+        };
+    };
+    let Some(rec) = a.rec.take() else {
+        return RecordStatus {
+            status: "ok".to_string(),
+            recording: false,
+            message: "Not recording".to_string(),
+            ..Default::default()
+        };
+    };
+    let (stem, rows, exported) = finalize(
+        rec,
+        &a.pkg,
+        &a.preset,
+        epoch(),
+        a.slept,
+        a.throttle_events,
+        "record_stop",
+    );
+    RecordStatus {
+        status: "ok".to_string(),
+        recording: false,
+        stem,
+        samples: rows,
+        exported,
+        message: if exported {
+            format!("Exported {} samples", rows)
+        } else {
+            format!("Recording too short (<{}s), discarded", MIN_EXPORT_SECONDS)
+        },
+    }
+}
+
+pub fn record_status() -> RecordStatus {
+    let g = ACTIVE.lock().unwrap();
+    let Some(a) = g.as_ref() else {
+        return RecordStatus {
+            status: "idle".to_string(),
+            message: "No active session".to_string(),
+            ..Default::default()
+        };
+    };
+    match a.rec.as_ref() {
+        Some(r) => RecordStatus {
+            status: "ok".to_string(),
+            recording: true,
+            stem: r.stem.clone(),
+            samples: r.rows,
+            message: "Recording".to_string(),
+            ..Default::default()
+        },
+        None => RecordStatus {
+            status: "ok".to_string(),
+            recording: false,
+            message: "Recording stopped".to_string(),
+            ..Default::default()
+        },
+    }
+}
+
 pub fn finish(reason: &str) -> Option<SessionReport> {
-    let active = ACTIVE.lock().unwrap().take()?;
+    let mut active = ACTIVE.lock().unwrap().take()?;
     let slept = wake_all();
     crate::render::restore();
     let ended_at = epoch();
@@ -691,8 +1260,8 @@ pub fn finish(reason: &str) -> Option<SessionReport> {
     };
 
     let report = SessionReport {
-        pkg: active.pkg,
-        preset: active.preset,
+        pkg: active.pkg.clone(),
+        preset: active.preset.clone(),
         started_at: active.started_at,
         ended_at,
         duration_s: ended_at.saturating_sub(active.started_at),
@@ -716,13 +1285,19 @@ pub fn finish(reason: &str) -> Option<SessionReport> {
     }
     append_history(&report);
 
-    // Per-sample export: write JSON + CSV for A/B benchmarking. The files are
-    // named `<pkg>_<stamp>.{json,csv}` where `<stamp>` is the digit-only
-    // filename stamp from `stamp_for`, and they are listed by the
-    // `session_export_list` IPC route. Only sessions with at least one sample
-    // produce a file, so a 2-second launcher stint does not clutter the dir.
-    if !active.samples.is_empty() {
-        write_export(&report, &active.samples);
+    // Close the live recording: flush the CSV, write the summary JSON
+    // atomically, and rotate retention. A session shorter than the minimum
+    // leaves no export behind.
+    if let Some(rec) = active.rec.take() {
+        finalize(
+            rec,
+            &active.pkg,
+            &active.preset,
+            ended_at,
+            slept,
+            active.throttle_events,
+            reason,
+        );
     }
 
     let _ = fs::remove_file(STATE_PATH);
@@ -734,10 +1309,18 @@ pub fn finish(reason: &str) -> Option<SessionReport> {
 }
 
 /// Boot / crash recovery. Only touches the platform when a journal exists, so
-/// a normal daemon restart never fights the user's own settings.
+/// a normal daemon restart never fights the user's own settings. Runs the
+/// export recovery first: an interrupted recording has no journal, but its
+/// partial CSV is still summarised.
 pub fn recover() -> Option<String> {
+    let recovered = recover_exports();
     let had_journal = fs::metadata(STATE_PATH).is_ok() || fs::metadata(LIST_PATH).is_ok();
     if !had_journal {
+        if recovered > 0 {
+            let msg = format!("session: recovered {} recording(s)", recovered);
+            log_line(&msg);
+            return Some(msg);
+        }
         return None;
     }
     let woke = wake_all();
@@ -874,9 +1457,61 @@ mod tests {
     }
 
     #[test]
-    fn stamp_for_is_all_digits() {
+    fn stamp_for_is_a_local_date_time() {
         let s = stamp_for(1_700_000_000);
-        assert!(s.chars().all(|c| c.is_ascii_digit()), "stamp had non-digits: {s}");
-        assert!(s.len() >= 13, "stamp too short: {s}");
+        let (date, time) = s.split_once('_').expect("stamp must be date_time");
+        assert!(is_stamp(date, 8), "date part: {s}");
+        assert!(is_stamp(time, 6), "time part: {s}");
+    }
+
+    #[test]
+    fn pkg_from_stem_keeps_underscores() {
+        assert_eq!(
+            pkg_from_stem("com.foo_bar_20261203_101500"),
+            "com.foo_bar"
+        );
+        // Legacy numeric stamp stays readable.
+        assert_eq!(pkg_from_stem("com.foo_1700000000123"), "com.foo");
+        // Anything unexpected is returned verbatim rather than truncated.
+        assert_eq!(pkg_from_stem("com.foo_bar"), "com.foo_bar");
+    }
+
+    #[test]
+    fn csv_uses_the_minus_one_sentinel() {
+        let row = SampleRow {
+            t_s: 7,
+            fps: None,
+            frame_time_ms: Some(16.66),
+            jank_pct: None,
+            temp_c: 42.5,
+            battery: 80,
+            state: "GAME".to_string(),
+        };
+        let line = fmt_opt(row.fps);
+        assert_eq!(line, "-1");
+        assert_eq!(fmt_opt(row.frame_time_ms), "16.7");
+        assert_eq!(fmt_opt(row.jank_pct), "-1");
+        assert_eq!(round1(row.temp_c), 42.5);
+    }
+
+    #[test]
+    fn utc_parts_handles_leap_days() {
+        // 2024-02-29T00:00:00Z
+        assert_eq!(utc_parts(1_709_164_800), (2024, 2, 29, 0, 0, 0));
+        // 2026-12-03T00:00:00Z
+        assert_eq!(utc_parts(1_796_256_000), (2026, 12, 3, 0, 0, 0));
+    }
+
+    #[test]
+    fn csv_rows_round_trip_for_recovery() {
+        let csv = "t,fps,ft_avg,jank_pct,cpu_temp,bat_lvl,state\n\
+                   0,60,-1,-1,40.0,80,GAME\n\
+                   1,-1,16.7,5.0,41.5,79,WARN\n";
+        let rows = parse_csv_rows(csv);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].fps, 60.0);
+        assert_eq!(rows[1].fps, -1.0);
+        assert_eq!(rows[1].jank, 5.0);
+        assert_eq!(rows[1].battery, 79);
     }
 }
