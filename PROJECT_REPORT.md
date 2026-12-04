@@ -1374,8 +1374,9 @@ lalu memperbaiki dua bug yang baru terlihat karena uji itu benar-benar dijalanka
 
 ### 17.1 Tidak ada tabrakan dengan AstralOptimization 4.0.0
 
-AstralOpt dipasang sebagai binary di `/data/local/tmp` (bukan sebagai modul) supaya
-pengujian bisa dibatalkan tanpa reboot. Hasil audit path dan knob:
+AstralOpt pada awalnya dijalankan sebagai binary di `/data/local/tmp` (bukan sebagai
+modul) supaya pengujian bisa dibatalkan tanpa reboot. Setelah lolos, modul dipasang
+permanen (bagian 18). Hasil audit path dan knob:
 
 | Area | Secreto Space | AstralOpt 4.0.0 |
 |---|---|---|
@@ -1476,3 +1477,67 @@ backup di `/data/local/tmp/secreto-exports-backup`, memulihkannya di blok `final
 - `SecretoSpace-v0.1.1-A50.zip` 682.725 byte, SHA256 `1E66C2B6...9863365`.
 - Tidak ada perubahan pada format data pengguna; upgrade tidak memerlukan reboot
   tambahan di luar aktivasi modul yang sudah ada.
+
+## 18. Instalasi permanen AstralOptimization 4.0.0
+
+Perangkat memakai KernelSU, jadi modul dipasang dengan mereplikasi `customize.sh`
+resmi, bukan lewat installer Magisk. Sumber:
+`AstralOpt-4.0.0-071450d-release.zip` (358.100 byte, SHA256
+`41F75B7C...8056983`; seluruh file dicek terhadap `.sha256` masing-masing).
+
+### 18.1 Yang dipasang
+
+| Path | Isi |
+|---|---|
+| `/data/adb/modules/AstralOpt` | `module.prop`, `module.prop.orig`, `service.sh`, `cleanup.sh`, `uninstall.sh`, `tune.conf`, banner, `system/bin/AstralOpt` |
+| `/data/adb/.config/AstralOpt/tune.conf` | default RT/WALT/uclamp, hanya dibuat bila belum ada |
+| `/data/adb/ksu/bin/AstralOpt` | symlink ke binary modul (wajib karena `skip_mount`) |
+| `/data/adb/service.d/.astral_cleanup.sh` | dibuat oleh `service.sh` saat boot |
+
+Karena modul memakai `skip_mount`, binary tidak di-mount ke `/system`; `service.sh`
+memanggil `AstralOpt` dari PATH `/data/adb/ksu/bin`, persis seperti yang dilakukan
+`customize.sh` untuk KernelSU/APatch. `module.prop.orig` ikut dibuat karena
+`cleanup.sh` bawaan mengasumsikannya ada; tanpa file itu, menonaktifkan modul akan
+mengosongkan `module.prop`.
+
+Hybrid Mount terpasang di perangkat ini, jadi aturan yang biasanya ditulis
+`customize.sh` ditambahkan manual ke `/data/adb/hybrid-mount/config.toml`:
+
+```toml
+[rules.AstralOpt]
+default_mode = "ignore"
+```
+
+### 18.2 Verifikasi setelah reboot
+
+| Cek | Hasil |
+|---|---|
+| Modul aktif | tidak ada `disable` / `remove` |
+| `AstralOpt` | pid 8945, log startup lengkap, `0 failed` saat assign thread |
+| `secretod` | pid 9252, `v0.1.1`, snapshot IDLE setelah boot |
+| SELinux / AVC | `Enforcing`, 0 denial untuk `AstralOpt` maupun `secretod` |
+| cpuset | `/dev/cpuset/AstralOpt/{little,big,prime,all}` dibuat |
+| Binder | `IProcessObserver` + `focus=32`, `walt=false` |
+| RT sysctl | ditolak kernel (read-only), modul lanjut dengan `schedctl rt=true` |
+| Tier CPU | `little=4 big=4 prime=0`; thread prime jatuh ke big |
+| Smoke test | **PASS**, 0 keepalive error |
+
+Sesi MLBB 76 detik setelah reboot: `secretod` menerapkan ESPORTS, floor GPU 546000,
+dan AstralOpt meng-assign 12 thread ke `big`, 6 ke `little`, 111 ke `all`, dengan
+**0 failed**. Tiga transisi state (Idle -> Game -> Warn -> Idle), 0 `re-apply`,
+0 mismatch, dan setelah sesi berakhir semua knob kembali stok
+(`gpu_min=260000`, `cpu4 min=1040000`, `cpu4 max=2314000`, DND=1). Kedua proses tetap
+hidup setelah sesi.
+
+### 18.3 Cara melepas
+
+Paling aman lewat manajer KernelSU (uninstall modul) karena `uninstall.sh` akan
+menghapus config dan symlink. Secara manual:
+
+```sh
+rm -rf /data/adb/modules/AstralOpt /data/adb/.config/AstralOpt
+rm -f /data/adb/ksu/bin/AstralOpt /data/adb/service.d/.astral_cleanup.sh
+# hapus blok [rules.AstralOpt] dari /data/adb/hybrid-mount/config.toml
+```
+
+lalu reboot. Melepas AstralOpt tidak menyentuh `secreto_space` atau data pengguna.

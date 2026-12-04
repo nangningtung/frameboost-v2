@@ -144,7 +144,8 @@ Both restore the device state when they finish. Run `smoke-test.ps1` after deplo
   write, the readback and the drift check identical.
 - AstralOptimization 4.0.0 can run at the same time: it owns cpuset, affinity, RT,
   uclamp, WALT and FPSGO, while `secretod` owns cpufreq, GPU, thermal and net. No
-  file or knob is shared. See `PROJECT_REPORT.md` section 17 for the side-by-side test.
+  file or knob is shared. It is installed as a KernelSU module on this device; see
+  `PROJECT_REPORT.md` section 18 for the post-boot verification and removal steps.
 - The console counts as part of an active session: opening it to press Export no longer
   ends the game session. `End session & restore` keeps it ended until Play is used again.
-- Full change log and measurements: `PROJECT_REPORT.md`, sections 15 to 17.
+- Full change log and measurements: `PROJECT_REPORT.md`, sections 15 to 18.
