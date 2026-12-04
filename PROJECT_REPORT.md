@@ -1686,3 +1686,18 @@ dipulihkan dari arsip; state akhir diverifikasi dengan smoke test.
 | `SecretoSpace-v0.1.7-A50.zip` | 577.955 B | `4c88e95e...b716ea1` |
 | `module-src/bin/secretod` | 732.616 B | `731ca706...7921c9f` |
 | `module-src/SecretoSpace.apk` | 116.854 B | `cd98c529...668b43f` |
+
+### 21.4 Catatan akhir
+
+Build 0.1.7 dinyatakan stabil. Smoke test diulang setelah reinstall APK dan
+seluruh cek PASS (module v0.1.7/1007, APK 1007, webroot 3/3, APK + daemon
+match, snapshot IDLE, DND match, 0 keepalive error). Daemon berjalan dari
+`/data/adb/modules/secreto_space/bin/secretod`; SELinux `Enforcing`.
+
+Data pengguna tetap utuh: 10 sesi dan 3 export tampil di app, dan tombol View
+serta Copy diverifikasi pada dua export berbeda. Hanya satu arsip backup
+konsolidasi yang disimpan: `/data/adb/secreto_space-backup-20261204-152547.tar.gz`
+(5.912 B). File uji sementara di `/data/local/tmp` sudah dibersihkan.
+
+Rilis ini di-commit sebagai `08c3f34` (`fix(export): compact export JSON for
+the line-based IPC`) dan di-push ke `origin/feat/manager-game-space`.
