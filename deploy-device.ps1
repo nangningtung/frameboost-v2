@@ -48,8 +48,12 @@ Write-Host "=== 4. Install APK ==="
 & $adb -s $Serial uninstall com.a50.frameboost.hud | Out-Null
 & $adb -s $Serial install -r "$root\hud-app\SecretoSpace.apk"
 
-Write-Host "=== 5. Deploy daemon (root) ==="
+Write-Host "=== 5. Deploy daemon and module payload (root) ==="
 & $adb -s $Serial push "$root\module-src\system\bin\secretod" /data/local/tmp/secretod-new | Out-Null
+& $adb -s $Serial push "$root\module-src\webroot\app.js" /data/local/tmp/secreto-webroot-app.js | Out-Null
+& $adb -s $Serial push "$root\module-src\webroot\index.html" /data/local/tmp/secreto-webroot-index.html | Out-Null
+& $adb -s $Serial push "$root\module-src\webroot\style.css" /data/local/tmp/secreto-webroot-style.css | Out-Null
+& $adb -s $Serial push "$root\module-src\system\priv-app\SecretoSpace\SecretoSpace.apk" /data/local/tmp/secreto-privapp.apk | Out-Null
 
 $deviceScript = @'
 #!/system/bin/sh
@@ -68,6 +72,18 @@ sleep 1
 cp /data/local/tmp/secretod-new "$DAEMON"
 chmod 755 "$DAEMON"
 echo "installed: $(ls -l $DAEMON)"
+
+# Keep the module WebUI and priv-app fallback in step with the APK. KernelSU
+# serves webroot straight from the module directory, so a daemon-only deploy
+# leaves users on an old UI.
+mkdir -p "$MODDIR/webroot" "$MODDIR/system/priv-app/SecretoSpace"
+cp -f /data/local/tmp/secreto-webroot-app.js "$MODDIR/webroot/app.js"
+cp -f /data/local/tmp/secreto-webroot-index.html "$MODDIR/webroot/index.html"
+cp -f /data/local/tmp/secreto-webroot-style.css "$MODDIR/webroot/style.css"
+cp -f /data/local/tmp/secreto-privapp.apk "$MODDIR/system/priv-app/SecretoSpace/SecretoSpace.apk"
+chmod 644 "$MODDIR/webroot/app.js" "$MODDIR/webroot/index.html" "$MODDIR/webroot/style.css" "$MODDIR/system/priv-app/SecretoSpace/SecretoSpace.apk"
+rm -f /data/local/tmp/secreto-webroot-app.js /data/local/tmp/secreto-webroot-index.html /data/local/tmp/secreto-webroot-style.css /data/local/tmp/secreto-privapp.apk
+echo "webroot: $(sha256sum $MODDIR/webroot/app.js | cut -d' ' -f1)"
 
 rm -f /data/local/tmp/secreto.sock
 "$DAEMON" >/data/local/tmp/secretod.log 2>&1 &

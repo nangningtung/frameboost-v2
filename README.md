@@ -73,8 +73,8 @@ powershell -ExecutionPolicy Bypass -File .\deploy-device.ps1
 ```
 
 Builds the ARM daemon, builds and signs the APK, packages the ZIP, installs the
-APK, replaces the daemon on the device, restarts the watchdog, checks
-`list_games`, and relaunches the app.
+APK, replaces the daemon and the module's webroot/priv-app payload on the
+device, restarts the watchdog, checks `list_games`, and relaunches the app.
 
 Deploy without rebuilding:
 

@@ -198,7 +198,7 @@ tidak dibaca oleh versi lama, jadi profil perlu disalin kembali ke
 | Bagian | Hasil |
 |---|---|
 | SELinux | PASS, `Enforcing`; 0 denial `SecretoIPC`/`priv_app` |
-| Daemon | PASS, `v0.1.1`, SHA256 `47acf1a6...e628a8` sama dengan ZIP |
+| Daemon | PASS, `v0.1.1`, SHA256 `47acf1a6...e628a8` sama dengan ZIP saat build 2026-12-03 |
 | Smoke test | PASS 20/20 setelah reboot dengan MLBB terbuka |
 | Ceiling CPU | PASS, `cpu4` max 2314000 saat idle; clamp termal dicatat sekali per perubahan state |
 | Retry storm | PASS, 0 baris `re-apply` |
@@ -206,6 +206,21 @@ tidak dibaca oleh versi lama, jadi profil perlu disalin kembali ke
 
 Detail teknis perbaikan CPU ceiling dan snapshot ada di bagian 10
 `docs/SECRETO-SPACE-0.1.0.md`.
+
+### 2026-12-04 (sinkronisasi modul + AstralOpt)
+
+| Bagian | Hasil |
+|---|---|
+| Daemon | PASS, `v0.1.1`, SHA256 `7def0964...f76f2add`; binary di modul = ZIP |
+| WebUI modul | PASS, `app.js`/`index.html`/`style.css` sama dengan `module-src` dan APK |
+| APK priv-app modul | PASS, SHA256 `b2b5548f...523d51` sama dengan APK aktif |
+| Deploy | `deploy-device.ps1` sekarang ikut menyalin webroot dan APK modul |
+| Smoke test | PASS, termasuk cek baru `module webroot in sync` dan `module APK in sync` |
+| AstralOpt | PASS, modul 4.0.0 aktif; lihat `PROJECT_REPORT.md` bagian 18 |
+
+Temuan: modul di perangkat sempat tertinggal satu build (webroot 102400/40921/57639
+byte dan APK `674a5894...`) karena `deploy-device.ps1` hanya mengganti daemon.
+Sekarang payload modul ikut disalin setiap deploy.
 
 ### 2026-11-25 (0.1.0)
 

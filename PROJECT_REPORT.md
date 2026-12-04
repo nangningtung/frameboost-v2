@@ -343,10 +343,10 @@ Output:
 
 Catatan deploy:
 
-- `deploy-device.ps1` melakukan `adb install -r`, push binary daemon ke modul, lalu restart daemon + watchdog.
+- `deploy-device.ps1` melakukan `adb install -r`, push binary daemon + webroot + APK priv-app ke modul, lalu restart daemon + watchdog.
 - `build-hud-apk.ps1` menyalin APK ke payload ZIP dan ke `system/priv-app/SecretoSpace`.
 - `customize.sh` memasang APK sebagai priv-app (`pm install -r -d -g`) dan menambahkan `deviceidle whitelist`.
-- Update payload modul di device dilakukan lewat `ksud module install <zip>` lalu reboot, karena `hybrid-mount` mengunci file modul agar tidak bisa ditimpa langsung.
+- Payload modul (webroot dan APK priv-app) ikut disalin setiap deploy; tanpa itu KernelSU tetap menyajikan UI lama. Reinstall penuh lewat `ksud module install <zip>` + reboot hanya perlu bila `module.prop`/`sepolicy.rule` berubah.
 
 Status:
 

@@ -42,6 +42,24 @@ $pkg = & $adb -s $Serial shell dumpsys package com.secreto.space
 $apkVersion = (($pkg | Select-String "versionName=") | Select-Object -First 1).Line.Trim()
 Add-Result "APK versionName" ($apkVersion -match "0\.1\.1") $apkVersion
 
+# 4b. Module payload must match the source/APK. KernelSU serves webroot from
+# the module directory while the APK embeds its own copy; if they drift, the
+# WebUI and the in-app console show different builds.
+$webrootIssues = @()
+foreach ($f in @("app.js", "index.html", "style.css")) {
+    $localPath = Join-Path $PSScriptRoot "module-src\webroot\$f"
+    $devHash = ((& $adb -s $Serial shell su -c "sha256sum /data/adb/modules/secreto_space/webroot/$f 2>/dev/null") -join "`n").Trim()
+    $devHash = ($devHash -split "\s+")[0]
+    $localHash = (Get-FileHash $localPath -Algorithm SHA256).Hash.ToLower()
+    if ($devHash -ne $localHash) { $webrootIssues += "$f" }
+}
+Add-Result "module webroot in sync" ($webrootIssues.Count -eq 0) $(if ($webrootIssues.Count -eq 0) { "3/3 match" } else { "mismatch: " + ($webrootIssues -join ",") })
+
+$modApkHash = ((& $adb -s $Serial shell su -c "sha256sum /data/adb/modules/secreto_space/system/priv-app/SecretoSpace/SecretoSpace.apk 2>/dev/null") -join "`n").Trim()
+$modApkHash = ($modApkHash -split "\s+")[0]
+$localApkHash = (Get-FileHash (Join-Path $PSScriptRoot "hud-app\SecretoSpace.apk") -Algorithm SHA256).Hash.ToLower()
+Add-Result "module APK in sync" ($modApkHash -eq $localApkHash) $(if ($modApkHash -eq $localApkHash) { "match" } else { "module=$($modApkHash.Substring(0,8)) local=$($localApkHash.Substring(0,8))" })
+
 # 5. Snapshot
 $snapRaw = & $adb -s $Serial shell "cat /data/local/tmp/secreto-snapshot.json"
 try {
