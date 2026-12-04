@@ -1,4 +1,4 @@
-# Secreto Space 0.1.1 (Samsung Galaxy A50)
+# Secreto Space 0.1.2 (Samsung Galaxy A50)
 
 > **Catatan:** UI native di `manager/` sudah tidak dipakai lagi. UI aktif adalah WebUI
 > di `module-src/webroot` (dibundel ke `hud-app/`). Kode `manager/` dibiarkan sebagai arsip.
@@ -98,8 +98,22 @@ powershell -ExecutionPolicy Bypass -File .\build-hud-apk.ps1
 python make-zip.py
 ```
 
-Install `SecretoSpace-v0.1.1-A50.zip` through KernelSU or Magisk Manager.
+Install `SecretoSpace-v0.1.2-A50.zip` through KernelSU or Magisk Manager.
 `deploy-device.ps1` is faster for day-to-day updates and needs root ADB (`su`).
+The ZIP name and the APK version are read from `module-src/module.prop`, so a
+release bump is a one-file edit.
+
+## Uninstalling
+
+Remove the module in KernelSU/Magisk Manager. `uninstall.sh` stops the watchdog
+first, asks the daemon to restore stock with a 10 s grace period, then restores
+the saved (or A50 default) clocks, governors, TCP congestion control, DND and
+brightness mode itself if the daemon was already gone. It also removes
+`/data/powercfg.sh` and the app.
+
+Exports and session history are archived to
+`/data/adb/secreto_space-backup-<timestamp>.tar.gz` before the data directory is
+deleted. If the backup fails, the data directory is kept instead.
 
 ## Upgrading from FrameBoost 2.x
 
@@ -138,7 +152,8 @@ Both restore the device state when they finish. Run `smoke-test.ps1` after deplo
 - Runtime files: `/data/local/tmp/secreto.sock`, `secreto-snapshot.json`, `secretod.log`.
 - User data lives in `/data/adb/secreto_space/` and is never overwritten by updates.
 - `disabled_games.list` hides games removed from the UI. Clear the file to show them again.
-- `frameboost_v2_gsi_stock_ui_ux.html` is a legacy visual reference, not shipped in the ZIP.
+- `docs/game_space_pixel_os_game_launcher_cover.html` is a visual mockup kept for
+  reference; it is not shipped in the ZIP.
 - GPU floor requests are snapped to `/sys/kernel/gpu/gpu_freq_table`. Samsung rounds
   unsupported values up (475 MHz becomes 546 MHz), so snapping first keeps the
   write, the readback and the drift check identical.

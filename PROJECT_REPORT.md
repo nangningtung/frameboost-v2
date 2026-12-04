@@ -1541,3 +1541,68 @@ rm -f /data/adb/ksu/bin/AstralOpt /data/adb/service.d/.astral_cleanup.sh
 ```
 
 lalu reboot. Melepas AstralOpt tidak menyentuh `secreto_space` atau data pengguna.
+
+---
+
+## 19. Rilis 0.1.2 (2026-12-04, uninstall aman & build portabel)
+
+### 19.1 Alasan rilis
+
+Artefak yang masih bernama 0.1.1 sudah memuat fitur yang masuk setelah commit
+rilis (session recorder, daftar export, probe Binder native). Versi dinaikkan ke
+**0.1.2 / versionCode 1002** supaya build baru tidak tertukar dengan ZIP 0.1.1
+lama. Perubahan terbesar bukan fitur, melainkan jalur uninstall: sebelumnya
+modul bisa meninggalkan daemon yang di-restart watchdog, DND terblokir, CPU
+ter-cap, `/data/powercfg.sh` yatim, APK tetap terpasang, dan data pengguna
+terhapus tanpa arsip.
+
+### 19.2 Perubahan
+
+| Area | Sebelum | Sekarang |
+|---|---|---|
+| Watchdog saat uninstall | `pkill secretod`, loop `service.sh` tetap hidup | penanda `.uninstalling` + `service.sh` keluar bila modul hilang |
+| Graceful stop | `sleep 1` lalu `kill -9` | tunggu sampai 10 dtk sampai `restore_all()` selesai |
+| Restore fallback | GPU governor/min, CPU min, TCP CC, `wm size` | semua knob dari `stock_snapshot.json`, default A50 bila tidak ada |
+| `/data/powercfg.sh` | dibiarkan | dihapus |
+| APK | tetap terpasang | `pm uninstall com.secreto.space` |
+| Data pengguna | `rm -rf` | diarsipkan ke `/data/adb/secreto_space-backup-<ts>.tar.gz`; data dibiarkan bila arsip gagal |
+| Versi | tersebar di 6+ file | satu sumber: `module-src/module.prop` |
+| Build | path `C:\Users\Administrator` dan build-tools 36.0.0 | `ANDROID_HOME`/`ANDROID_SDK_ROOT`, build-tools/platform/JDK auto-detect |
+| Deploy | hanya daemon | daemon + `module.prop` + `service.sh` + `uninstall.sh` + `powercfg.json` + webroot + APK priv-app |
+| Smoke test | versi hardcoded | membaca `module.prop` repo, termasuk `versionCode` |
+
+`make-zip.py` membaca versi dari `module.prop` dan menaruh `LICENSE` di root ZIP.
+Mockup `game_space_pixel_os_game_launcher_cover.html` dipindah ke `docs/`.
+`LICENSE` proprietary ditambahkan agar konsisten dengan `module.yaml`.
+
+### 19.3 Verifikasi 2026-12-04
+
+| Cek | Hasil |
+|---|---|
+| Unit test Rust di A50 | **47/47 PASS** |
+| Modul perangkat | `v0.1.2 / 1002` |
+| APK | `versionName 0.1.2`, `versionCode 1002` |
+| Smoke test | **PASS** (11 cek, 1 SKIP karena tidak ada game) |
+| Webroot modul | 3/3 hash sama dengan repo |
+| APK modul | hash sama dengan repo |
+| Keepalive error | 0 |
+| SELinux | `Enforcing` |
+| AVC khusus Secreto Space | 0 |
+| AstralOpt | tetap hidup (pid 8945) |
+| `sh -n` service.sh/uninstall.sh | OK |
+
+| Artefak | Ukuran | SHA256 |
+|---|---|---|
+| ZIP | 684.897 B | `de1dea38…7dec7f3a` |
+| Daemon | 734.032 B | `20f5bf4b…cb5d295` |
+| APK priv-app | 116.857 B | `5f4eb5aa…01e03ee` |
+
+Detail rilis: `docs/RELEASE-0.1.2.md`.
+
+### 19.4 Batasan
+
+Uninstall belum dijalankan end-to-end di perangkat ini karena akan melepas modul
+dan aplikasi. Yang diverifikasi adalah sintaks `sh -n`, isi skrip yang terpasang,
+dan kecocokan hash seluruh payload. Jalur restore memakai snapshot yang sama
+dengan `rollback.rs`, jadi perilakunya konsisten dengan restore saat sesi
+berakhir.

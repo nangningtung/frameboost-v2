@@ -7,7 +7,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
+$sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } elseif ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } else { "$env:LOCALAPPDATA\Android\Sdk" }
+$adb = Join-Path $sdk "platform-tools\adb.exe"
 if (-not (Test-Path $adb)) { throw "adb not found at $adb" }
 
 $results = New-Object System.Collections.ArrayList
@@ -32,15 +33,28 @@ Add-Result "adb device" $true $Serial
 $daemonPid = (& $adb -s $Serial shell "pidof secretod").Trim()
 Add-Result "daemon running" ($daemonPid -ne "") $(if ($daemonPid) { "pid $daemonPid" } else { "not running" })
 
-# 3. Module version
-$moduleProp = & $adb -s $Serial shell su -c "head -3 /data/adb/modules/secreto_space/module.prop"
-$moduleVersion = ($moduleProp | Select-String "version=").Line -replace "version=", ""
-Add-Result "module v0.1.1" ($moduleVersion -eq "v0.1.1") $moduleVersion
+# 3. Module version. Read from the repo module.prop so a release bump only
+#    needs one edit and the test cannot silently accept an old build.
+$prop = @{}
+foreach ($line in Get-Content (Join-Path $PSScriptRoot "module-src\module.prop")) {
+    if ($line -match '^\s*([^=]+)=(.*)$') { $prop[$Matches[1].Trim()] = $Matches[2].Trim() }
+}
+$expectVersion = $prop["version"]
+$expectVersionName = $expectVersion -replace '^v', ''
+$expectVersionCode = $prop["versionCode"]
+
+$moduleProp = & $adb -s $Serial shell su -c "head -4 /data/adb/modules/secreto_space/module.prop"
+$moduleVersion = ((($moduleProp | Select-String "version=") | Select-Object -First 1).Line -replace "version=", "").Trim()
+$moduleVersionCode = ((($moduleProp | Select-String "versionCode=") | Select-Object -First 1).Line -replace "versionCode=", "").Trim()
+$moduleOk = ($moduleVersion -eq $expectVersion) -and ($moduleVersionCode -eq $expectVersionCode)
+Add-Result "module $expectVersion" $moduleOk "$moduleVersion/$moduleVersionCode"
 
 # 4. APK version
 $pkg = & $adb -s $Serial shell dumpsys package com.secreto.space
 $apkVersion = (($pkg | Select-String "versionName=") | Select-Object -First 1).Line.Trim()
-Add-Result "APK versionName" ($apkVersion -match "0\.1\.1") $apkVersion
+$apkVersionCode = (($pkg | Select-String "versionCode=") | Select-Object -First 1).Line.Trim()
+$apkOk = ($apkVersion -match [regex]::Escape($expectVersionName)) -and ($apkVersionCode -match [regex]::Escape($expectVersionCode))
+Add-Result "APK versionName" $apkOk "$apkVersion $apkVersionCode"
 
 # 4b. Module payload must match the source/APK. KernelSU serves webroot from
 # the module directory while the APK embeds its own copy; if they drift, the

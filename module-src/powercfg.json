@@ -1,8 +1,8 @@
 {
     "name": "Secreto Space",
     "author": "nangningtung",
-    "version": "0.1.1",
-    "versionCode": 1001,
+    "version": "0.1.2",
+    "versionCode": 1002,
     "features": {
         "strict": true,
         "pedestal": true

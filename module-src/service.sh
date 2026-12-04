@@ -49,6 +49,14 @@ chmod 755 "$DAEMON"
 
 # Single-instance watchdog. Do not start duplicate daemons from repeated module hooks.
 while true; do
+    # Stop for good when uninstall.sh asked us to, or when the module directory
+    # is gone. Without this the watchdog restarts the daemon seconds after the
+    # uninstaller stops it, leaving a zombie binary on a module-free device.
+    if [ -f /data/adb/secreto_space/.uninstalling ] || [ ! -f "$MODDIR/module.prop" ]; then
+        log -t SecretoSpace "watchdog exiting (module removed)"
+        exit 0
+    fi
+
     # Rotate the log at 512 KB. The daemon owns the file descriptor, so the
     # clean way to switch files is to stop it and let the watchdog restart it.
     if [ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 524288 ]; then

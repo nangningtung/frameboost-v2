@@ -7,8 +7,11 @@ if [ "$DEVICE" != "a50" ]; then
     abort "! Secreto Space is built for Galaxy A50 only (detected ${MODEL:-unknown} / ${DEVICE:-unknown}). Installation aborted."
 fi
 
+MODULE_VERSION="$(sed -n 's/^version=//p' "$MODPATH/module.prop" 2>/dev/null | head -n 1)"
+[ -n "$MODULE_VERSION" ] || MODULE_VERSION="unknown"
+
 ui_print "****************************************"
-ui_print "*         Secreto Space v0.1.1         *"
+ui_print "*  Secreto Space ${MODULE_VERSION}"
 ui_print "*    Galaxy A50 - Exynos 9610 only     *"
 ui_print "****************************************"
 
