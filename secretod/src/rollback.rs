@@ -79,13 +79,36 @@ pub fn restore_from_snapshot(snap: &StockSnapshot) -> Result<(), Vec<String>> {
         let _ = write_verified("/proc/sys/vm/vfs_cache_pressure", &snap.vm_vfs_cache_pressure);
     }
 
-    // 7. Restore Gaming DND & Brightness Mode
-    if !snap.heads_up_enabled.is_empty() {
-        let _ = crate::sysfs::run_cmd("settings", &["put", "global", "heads_up_notifications_enabled", &snap.heads_up_enabled]);
-    }
-    if !snap.screen_brightness_mode.is_empty() {
-        let _ = crate::sysfs::run_cmd("settings", &["put", "system", "screen_brightness_mode", &snap.screen_brightness_mode]);
-    }
+    // 7. Restore Gaming DND & Brightness Mode. Both live in Settings.System;
+    //    the old code wrote heads-up to Settings.Global, which left the real
+    //    value untouched. Snapshots captured by older builds can also hold the
+    //    literal "null", so only values that are actually valid are written.
+    let heads = match snap.heads_up_enabled.as_str() {
+        "0" | "1" => Some(snap.heads_up_enabled.as_str()),
+        _ => None,
+    };
+    let _ = crate::sysfs::run_cmd(
+        "settings",
+        &[
+            "put",
+            "system",
+            "heads_up_notifications_enabled",
+            heads.unwrap_or("1"),
+        ],
+    );
+    let bright = match snap.screen_brightness_mode.as_str() {
+        "0" | "1" | "2" | "3" => Some(snap.screen_brightness_mode.as_str()),
+        _ => None,
+    };
+    let _ = crate::sysfs::run_cmd(
+        "settings",
+        &[
+            "put",
+            "system",
+            "screen_brightness_mode",
+            bright.unwrap_or("0"),
+        ],
+    );
 
     // 8. Restore battery charging
     let _ = std::fs::write("/sys/class/power_supply/battery/charging_enabled", "1");

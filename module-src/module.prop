@@ -1,6 +1,6 @@
 id=secreto_space
 name=Secreto Space
-version=v0.1.2
-versionCode=1002
+version=v0.1.6
+versionCode=1006
 author=nangningtung
 description=Game space for Galaxy A50 (SM-A505F/GN) on GSI and One UI. Per-game profiles, background app sleep, real SurfaceFlinger FPS overlay, and guaranteed restore to stock. A50 only, refuses to install elsewhere.

@@ -173,9 +173,6 @@ Invoke-Tool $apksigner @(
 Write-Host "=== 10. Sync APK into module-src (ZIP payload) ==="
 $moduleApk = Join-Path $moduleDir "SecretoSpace.apk"
 Copy-Item $finalApk $moduleApk -Force
-$privAppDir = Join-Path $moduleDir "system\priv-app\SecretoSpace"
-New-Item -ItemType Directory -Path $privAppDir -Force | Out-Null
-Copy-Item $finalApk "$privAppDir\SecretoSpace.apk" -Force
 
 Write-Host "SUCCESS: $finalApk created!"
-Get-Item $finalApk, $moduleApk, "$privAppDir\SecretoSpace.apk" | Select-Object Name, Length
+Get-Item $finalApk, $moduleApk | Select-Object Name, Length

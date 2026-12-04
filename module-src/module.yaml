@@ -4,10 +4,10 @@ schemaVersion: 1
 id: secreto_space
 name: Secreto Space
 summary: Game space untuk Galaxy A50 (Exynos 9610)
-description: Per-game profiles, background app sleep, in-process HUD (Zygisk), real SurfaceFlinger FPS stats, side panel overlay, dan restore ke stock yang terjamin. Khusus Galaxy A50.
+description: Per-game profiles, background app sleep, statistik FPS SurfaceFlinger asli, overlay in-game, dan restore ke stock yang terjamin. Khusus Galaxy A50.
 license: Proprietary
-homepage: https://github.com/nongtothejo/frameboost-v2
-support: https://github.com/nongtothejo/frameboost-v2/issues
+homepage: https://github.com/nangningtung/frameboost-v2
+support: https://github.com/nangningtung/frameboost-v2/issues
 tags:
   - performance
   - gaming
@@ -15,7 +15,7 @@ tags:
 metamodule: false
 authors:
   - name: nangningtung
-    url: https://github.com/nongtothejo
+    url: https://github.com/nangningtung
 compatibility:
   androidMinApi: 28
   architectures:

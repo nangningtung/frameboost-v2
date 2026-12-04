@@ -85,7 +85,6 @@ pub struct AutoDaemon {
     apply_fail_streak: u32,
     screen_off_since: Option<Instant>,
     standby_active: bool,
-    last_hud_poll: Instant,
     sf_check_skip: u32,
 }
 
@@ -103,7 +102,6 @@ impl AutoDaemon {
             apply_fail_streak: 0,
             screen_off_since: None,
             standby_active: false,
-            last_hud_poll: Instant::now(),
             sf_check_skip: 0,
         }
     }
@@ -327,21 +325,6 @@ impl AutoDaemon {
             }
         }
 
-        // In-process HUD stats blob (hanya saat eksperimen aktif, throttle 2 s).
-        if !self.current_game.is_empty()
-            && crate::hud::enabled()
-            && self.last_hud_poll.elapsed() >= Duration::from_secs(2)
-        {
-            self.last_hud_poll = Instant::now();
-            let preset = self
-                .active_profile
-                .as_ref()
-                .map(|p| p.preset.to_string())
-                .unwrap_or_default();
-            let info = crate::session::info();
-            crate::hud::write_stats(&self.current_game, &preset, info.avg_fps);
-        }
-
         self.state
     }
 
@@ -516,7 +499,7 @@ impl AutoDaemon {
                     let _ = fs::write("/proc/sys/vm/vfs_cache_pressure", "50");
 
                     // 2. Gaming DND: block heads-up notifications from popping up over game
-                    let _ = run_cmd("settings", &["put", "global", "heads_up_notifications_enabled", "0"]);
+                    let _ = run_cmd("settings", &["put", "system", "heads_up_notifications_enabled", "0"]);
                         crate::set_heads_up_cache(true);
 
                     // 3. Anti-redup: lock brightness to manual mode (prevent palm from covering ambient light sensor)

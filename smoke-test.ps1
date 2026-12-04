@@ -69,10 +69,21 @@ foreach ($f in @("app.js", "index.html", "style.css")) {
 }
 Add-Result "module webroot in sync" ($webrootIssues.Count -eq 0) $(if ($webrootIssues.Count -eq 0) { "3/3 match" } else { "mismatch: " + ($webrootIssues -join ",") })
 
-$modApkHash = ((& $adb -s $Serial shell su -c "sha256sum /data/adb/modules/secreto_space/system/priv-app/SecretoSpace/SecretoSpace.apk 2>/dev/null") -join "`n").Trim()
+$modApkHash = ((& $adb -s $Serial shell su -c "sha256sum /data/adb/modules/secreto_space/SecretoSpace.apk 2>/dev/null") -join "`n").Trim()
 $modApkHash = ($modApkHash -split "\s+")[0]
 $localApkHash = (Get-FileHash (Join-Path $PSScriptRoot "hud-app\SecretoSpace.apk") -Algorithm SHA256).Hash.ToLower()
 Add-Result "module APK in sync" ($modApkHash -eq $localApkHash) $(if ($modApkHash -eq $localApkHash) { "match" } else { "module=$($modApkHash.Substring(0,8)) local=$($localApkHash.Substring(0,8))" })
+
+# 4c. The daemon must run from the module directory (bin/secretod). A system/
+# payload is gone on purpose: a /system mount whose source disappears during
+# uninstall stalled PackageManagerService on this device.
+$modDaemonHash = ((& $adb -s $Serial shell su -c "sha256sum /data/adb/modules/secreto_space/bin/secretod 2>/dev/null") -join "`n").Trim()
+$modDaemonHash = ($modDaemonHash -split "\s+")[0]
+$localDaemonHash = (Get-FileHash (Join-Path $PSScriptRoot "module-src\bin\secretod") -Algorithm SHA256).Hash.ToLower()
+Add-Result "module daemon in sync" ($modDaemonHash -eq $localDaemonHash) $(if ($modDaemonHash -eq $localDaemonHash) { "match" } else { "module=$($modDaemonHash.Substring(0,8)) local=$($localDaemonHash.Substring(0,8))" })
+
+$systemPayload = ((& $adb -s $Serial shell su -c "[ -d /data/adb/modules/secreto_space/system ] && echo yes || echo no") -join "`n").Trim()
+Add-Result "no system payload" ($systemPayload -eq "no") ("system/=" + $systemPayload)
 
 # 5. Snapshot
 $snapRaw = & $adb -s $Serial shell "cat /data/local/tmp/secreto-snapshot.json"
@@ -86,7 +97,7 @@ try {
 
 if ($snap) {
     # DND setting must match the snapshot field (side panel and app share it)
-    $headsUp = (& $adb -s $Serial shell "settings get global heads_up_notifications_enabled").Trim()
+    $headsUp = (& $adb -s $Serial shell "settings get system heads_up_notifications_enabled").Trim()
     $dndOk = (($headsUp -eq "0") -eq [bool]$snap.heads_up_blocked)
     Add-Result "dnd state matches snapshot" $dndOk ("setting=" + $headsUp + " blocked=" + $snap.heads_up_blocked)
 

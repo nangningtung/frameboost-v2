@@ -15,7 +15,6 @@ mod capture;
 mod daemon;
 mod detect;
 mod fps;
-mod hud;
 mod net;
 mod powercfg;
 mod priority;
@@ -106,7 +105,7 @@ pub fn set_heads_up_cache(blocked: bool) {
 }
 
 pub fn refresh_heads_up_cache() {
-    let out = run_cmd("settings", &["get", "global", "heads_up_notifications_enabled"]);
+    let out = run_cmd("settings", &["get", "system", "heads_up_notifications_enabled"]);
     set_heads_up_cache(out.trim() == "0");
 }
 
@@ -614,7 +613,7 @@ fn handle_client(
     } else if let Some(val) = req.strip_prefix("set_heads_up ") {
         let v = if val.trim() == "0" || val.trim().eq_ignore_ascii_case("false") { "0" } else { "1" };
         let out = std::process::Command::new("settings")
-            .args(["put", "global", "heads_up_notifications_enabled", v])
+            .args(["put", "system", "heads_up_notifications_enabled", v])
             .output();
         match out {
             Ok(_) => {
@@ -749,15 +748,6 @@ fn handle_client(
             "elapsed": elapsed,
         })
         .to_string()
-    } else if req == "hud_inproc" {
-        crate::hud::status()
-    } else if let Some(rest) = req.strip_prefix("hud_inproc ") {
-        match rest.trim() {
-            "on" => crate::hud::set_enabled(true),
-            "off" => crate::hud::set_enabled(false),
-            "toggle" => crate::hud::toggle(),
-            _ => crate::hud::status(),
-        }
     } else if let Some(rest) = req.strip_prefix("set_global_preset ") {
         crate::powercfg::set_global(rest.trim())
     } else if let Some(rest) = req.strip_prefix("session_record") {
@@ -860,7 +850,7 @@ fn handle_client(
             }
             "get_heads_up" => {
                 let out = std::process::Command::new("settings")
-                    .args(["get", "global", "heads_up_notifications_enabled"])
+                    .args(["get", "system", "heads_up_notifications_enabled"])
                     .output();
                 let val = out.ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_else(|| "1".to_string());
                 let enabled = val != "0";
@@ -972,7 +962,7 @@ fn main() {
     let game_sink = Arc::new(RwLock::new(String::new()));
     let detector = Arc::new(RwLock::new(GameDetector::new()));
 
-    log_line(&format!("Secreto Space daemon v0.1.2 started (pid={})", std::process::id()));
+    log_line(&format!("Secreto Space daemon v0.1.6 started (pid={})", std::process::id()));
 
     // 0. Install the powercfg contract (Scene/upref-style external UI).
     crate::powercfg::setup();

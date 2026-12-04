@@ -45,6 +45,22 @@ impl StockSnapshot {
         }
     }
 
+    /// Read a system setting, falling back to `default` when it is unset.
+    ///
+    /// `settings get` prints the literal string "null" for a key that has never
+    /// been written. Capturing that verbatim poisoned the stock snapshot with
+    /// "heads_up_enabled": "null", and the restore then tried to write "null"
+    /// back into Settings.System, leaving heads-up off after uninstall.
+    fn setting(key: &str, default: &str) -> String {
+        let value = crate::sysfs::run_cmd("settings", &["get", "system", key])
+            .trim()
+            .to_string();
+        match value.as_str() {
+            "" | "null" | "unset" => default.to_string(),
+            _ => value,
+        }
+    }
+
     /// Read current device values into a snapshot.
     pub fn capture() -> Self {
         let now = SystemTime::now()
@@ -53,8 +69,8 @@ impl StockSnapshot {
             .unwrap_or(0);
         let swp = read_file("/proc/sys/vm/swappiness");
         let vfs = read_file("/proc/sys/vm/vfs_cache_pressure");
-        let heads = crate::sysfs::run_cmd("settings", &["get", "global", "heads_up_notifications_enabled"]).trim().to_string();
-        let bright = crate::sysfs::run_cmd("settings", &["get", "system", "screen_brightness_mode"]).trim().to_string();
+        let heads = Self::setting("heads_up_notifications_enabled", "1");
+        let bright = Self::setting("screen_brightness_mode", "0");
 
         Self {
             gpu_governor: read_file("/sys/kernel/gpu/gpu_governor"),
@@ -70,8 +86,8 @@ impl StockSnapshot {
             net_tw_reuse: read_file("/proc/sys/net/ipv4/tcp_tw_reuse"),
             vm_swappiness: if swp.is_empty() { "130".to_string() } else { swp },
             vm_vfs_cache_pressure: if vfs.is_empty() { "100".to_string() } else { vfs },
-            heads_up_enabled: if heads.is_empty() { "1".to_string() } else { heads },
-            screen_brightness_mode: if bright.is_empty() { "0".to_string() } else { bright },
+            heads_up_enabled: heads,
+            screen_brightness_mode: bright,
             timestamp: now,
         }
     }

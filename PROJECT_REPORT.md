@@ -1,6 +1,6 @@
 # Secreto Space - Project Report
 
-Status: **0.1.1 (2026-12-03) - rilis harian untuk A50; semua fitur inti terverifikasi di device; side panel keluar-masuk game instan (245-375 ms); state terakhir tersimpan di semua lapisan; capture preset + timer + tanpa batas waktu + aksen dinamis di side panel; renice + ionice game berjurnal; kontrak powercfg.json kompatibel Scene; standby hint + fail-safe apply + polling adaptif; daemon panic-resilient (catch_unwind + lock anti-poison); eksperimen HUD in-process di-shelve (kode tersimpan); tombol KernelSU access di WebUI; app manager 5 tab (Sesi + Kebijakan) + cover flow flat + tema statis + daemon snapshot tanpa fork subproses; IPC `priv_app` berjalan di kernel enforcing tanpa permissive**  
+Status: **0.1.6 (2026-12-04) - rilis untuk A50; semua fitur inti terverifikasi di device; uninstall mengembalikan seluruh knob stok dan mengarsipkan data pengguna tanpa memblokir boot; modul tidak lagi mengirim payload `system/`, daemon berjalan dari `$MODDIR/bin/secretod`; side panel keluar-masuk game instan (245-375 ms); state terakhir tersimpan di semua lapisan; capture preset + timer + tanpa batas waktu + aksen dinamis di side panel; renice + ionice game berjurnal; kontrak powercfg.json kompatibel Scene; standby hint + fail-safe apply + polling adaptif; daemon panic-resilient (catch_unwind + lock anti-poison); eksperimen HUD in-process dan app manager native sudah dihapus (tersedia di riwayat git); tombol KernelSU access di WebUI; cover flow flat + tema statis + daemon snapshot tanpa fork subproses; IPC `untrusted_app` berjalan di kernel enforcing tanpa permissive**  
 Device uji: `RR8M50C0W8T` (Samsung Galaxy A50, GSI API 36)  
 
 ---
@@ -337,16 +337,16 @@ powershell -ExecutionPolicy Bypass -File .\deploy-device.ps1
 Output:
 
 - `hud-app/SecretoSpace.apk`
-- `module-src/system/bin/secretod`
-- `module-src/system/priv-app/SecretoSpace/SecretoSpace.apk`
-- `SecretoSpace-v0.1.1-A50.zip`
+- `module-src/bin/secretod`
+- `module-src/SecretoSpace.apk`
+- `SecretoSpace-v0.1.6-A50.zip`
 
 Catatan deploy:
 
-- `deploy-device.ps1` melakukan `adb install -r`, push binary daemon + webroot + APK priv-app ke modul, lalu restart daemon + watchdog.
-- `build-hud-apk.ps1` menyalin APK ke payload ZIP dan ke `system/priv-app/SecretoSpace`.
-- `customize.sh` memasang APK sebagai priv-app (`pm install -r -d -g`) dan menambahkan `deviceidle whitelist`.
-- Payload modul (webroot dan APK priv-app) ikut disalin setiap deploy; tanpa itu KernelSU tetap menyajikan UI lama. Reinstall penuh lewat `ksud module install <zip>` + reboot hanya perlu bila `module.prop`/`sepolicy.rule` berubah.
+- `deploy-device.ps1` melakukan `adb install -r`, push binary daemon + webroot + APK ke modul, menghapus payload `system/` lama bila ada, lalu restart daemon + watchdog.
+- `build-hud-apk.ps1` menyalin APK ke payload ZIP dan menyegarkan `hud-app/assets/webroot`.
+- `customize.sh` memasang APK sebagai user app (`pm install`) dan menambahkan `deviceidle whitelist`. Modul tidak lagi memakai priv-app.
+- Payload modul (webroot dan APK) ikut disalin setiap deploy; tanpa itu KernelSU tetap menyajikan UI lama. Reinstall penuh lewat `ksud module install <zip>` + reboot hanya perlu bila `module.prop`/`sepolicy.rule` berubah.
 
 Status:
 
@@ -361,6 +361,7 @@ WebUI: tidak ada error JS
 ## 6. Catatan Penting
 
 - `module-src/webroot` dan `hud-app/assets/webroot` harus selalu identik.
+- Modul tidak boleh mengirim `system/`; daemon tinggal di `module-src/bin/` dan APK dipasang sebagai user app.
 - Jangan menambahkan angka fallback palsu.
 - Jangan memindahkan tuning kernel ke Java; tetap di Rust daemon.
 - Riset ROR/FrameX diambil sebagai pola, bukan copy kode.
@@ -1606,3 +1607,51 @@ dan aplikasi. Yang diverifikasi adalah sintaks `sh -n`, isi skrip yang terpasang
 dan kecocokan hash seluruh payload. Jalur restore memakai snapshot yang sama
 dengan `rollback.rs`, jadi perilakunya konsisten dengan restore saat sesi
 berakhir.
+
+---
+
+## 20. Rilis 0.1.6 (2026-12-04, pembersihan, tanpa payload system/, uninstall tidak memblokir boot)
+
+### 20.1 Perubahan
+
+- **Pembersihan repo**: `manager/`, `inproc-hud/`, `test_client.py`, `tools/fb-*.sh`, dan `secretod/src/hud.rs` dihapus. IPC `hud_inproc` ikut dibuang; UI aktif hanya WebUI di `module-src/webroot`.
+- **Tanpa payload `system/`**: `secretod` pindah ke `module-src/bin/secretod`, `service.sh` memakai `DAEMON="$MODDIR/bin/secretod"`, dan `customize.sh` memasang APK sebagai user app. Ini akar boot hang: KernelSU menghapus direktori modul tepat setelah `uninstall.sh` selesai di post-fs-data, sehingga mount `system/` hilang di tengah boot.
+- **Uninstall aman pra-boot**: `uninstall.sh` hanya menyentuh sysfs dan menandai `.uninstalling`. Operasi yang butuh service Android (`wm size reset`, `settings put`, `cmd appops`, `pm uninstall`) ditulis ke `/data/adb/service.d/secreto-space-cleanup.sh`; skrip itu menunggu `sys.boot_completed`, memulihkan state, lalu menghapus dirinya.
+- **Backup**: tar mengecualikan `secreto_space/.uninstalling`; direktori data hanya dihapus bila arsip berhasil.
+- **Heads-up di namespace yang benar**: semua baca/tulis `heads_up_notifications_enabled` dipindah dari `global` ke `system` (`snapshot.rs`, `rollback.rs`, `daemon.rs`, `main.rs`, `uninstall.sh`, `smoke-test.ps1`). Snapshot lama yang berisi string `"null"` tidak lagi ditulis balik; capture memakai default `1`/`0` bila key belum pernah di-set.
+- **SELinux**: `sepolicy.rule` memakai domain `untrusted_app`, sesuai konteks app nyata (`u:r:untrusted_app:s0:c21,c257,c512,c768`).
+- **Versi**: `0.1.6 / 1006`, webroot `v0.1.6-ui28`.
+
+### 20.2 Verifikasi 2026-12-04
+
+| Cek | Hasil |
+|---|---|
+| Unit test Rust di A50 | **47/47 PASS** |
+| Boot setelah install 0.1.6 | `boot_completed` 172 s, tanpa hang |
+| Daemon | pid aktif, `/proc/<pid>/exe -> /data/adb/modules/secreto_space/bin/secretod` |
+| Payload `system/` | tidak ada |
+| Smoke test | **PASS** (webroot 3/3, APK/daemon match, snapshot IDLE, DND match, 0 keepalive error) |
+| IPC app nyata | `list_games` tampil, tanpa `IPC command failed`, tanpa AVC |
+| Uninstall 0.1.6 | `boot_completed` 147 s, tanpa hang |
+| Knob pasca-uninstall | GPU `Interactive`, CPU0/4 `energy_adaptive`, TCP `westwood`, swappiness `130` |
+| Heads-up pasca-uninstall | `system=1`, `global=null` |
+| Brightness mode pasca-uninstall | `0` |
+| APK | ter-uninstall |
+| Sisa runtime | `/data/powercfg.sh`, socket, log, snapshot, cleanup `service.d`: semuanya hilang |
+| Data pengguna | `/data/adb/secreto_space-backup-20261204-151528.tar.gz` |
+| SELinux | `Enforcing` |
+
+### 20.3 Artefak
+
+| Artefak | Ukuran | SHA256 |
+|---|---|---|
+| `SecretoSpace-v0.1.6-A50.zip` | 577.795 B | `302bbb7b...2a2f55` |
+| `module-src/bin/secretod` | 732.040 B | `c0dd54fb...a35371e` |
+| `module-src/SecretoSpace.apk` | 116.855 B | `32530d73...12ab12` |
+
+### 20.4 Catatan
+
+Uninstall diuji end-to-end dua kali: pada build 0.1.4 dan 0.1.6. Keduanya mencapai
+`boot_completed` tanpa hang, memulihkan seluruh knob stok, dan mengarsipkan data
+pengguna. Setelah uji terakhir, modul 0.1.6 dipasang ulang dan data pengguna
+dipulihkan dari arsip; state akhir diverifikasi dengan smoke test.

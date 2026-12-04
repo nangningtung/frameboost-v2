@@ -26,7 +26,7 @@ if (-not $SkipBuild) {
     } finally {
         Pop-Location
     }
-    Copy-Item "$root\secretod\target\aarch64-linux-android\release\secretod" "$root\module-src\system\bin\secretod" -Force
+    Copy-Item "$root\secretod\target\aarch64-linux-android\release\secretod" "$root\module-src\bin\secretod" -Force
 }
 
 Write-Host "=== 2. Build APK + module ZIP ==="
@@ -50,7 +50,7 @@ Write-Host "=== 4. Install APK ==="
 & $adb -s $Serial install -r "$root\hud-app\SecretoSpace.apk"
 
 Write-Host "=== 5. Deploy daemon and module payload (root) ==="
-& $adb -s $Serial push "$root\module-src\system\bin\secretod" /data/local/tmp/secretod-new | Out-Null
+& $adb -s $Serial push "$root\module-src\bin\secretod" /data/local/tmp/secretod-new | Out-Null
 & $adb -s $Serial push "$root\module-src\module.prop" /data/local/tmp/secreto-module.prop | Out-Null
 & $adb -s $Serial push "$root\module-src\service.sh" /data/local/tmp/secreto-service.sh | Out-Null
 & $adb -s $Serial push "$root\module-src\uninstall.sh" /data/local/tmp/secreto-uninstall.sh | Out-Null
@@ -58,12 +58,12 @@ Write-Host "=== 5. Deploy daemon and module payload (root) ==="
 & $adb -s $Serial push "$root\module-src\webroot\app.js" /data/local/tmp/secreto-webroot-app.js | Out-Null
 & $adb -s $Serial push "$root\module-src\webroot\index.html" /data/local/tmp/secreto-webroot-index.html | Out-Null
 & $adb -s $Serial push "$root\module-src\webroot\style.css" /data/local/tmp/secreto-webroot-style.css | Out-Null
-& $adb -s $Serial push "$root\module-src\system\priv-app\SecretoSpace\SecretoSpace.apk" /data/local/tmp/secreto-privapp.apk | Out-Null
+& $adb -s $Serial push "$root\module-src\SecretoSpace.apk" /data/local/tmp/secreto-module.apk | Out-Null
 
 $deviceScript = @'
 #!/system/bin/sh
 MODDIR=/data/adb/modules/secreto_space
-DAEMON=$MODDIR/system/bin/secretod
+DAEMON=$MODDIR/bin/secretod
 
 # Stop watchdog so it cannot restart the daemon mid-replace.
 for p in $(ps -A -o PID,ARGS | grep "secreto_space/service.sh" | grep -v grep | awk '{print $1}'); do
@@ -74,8 +74,16 @@ sleep 1
 for p in $(pidof secretod); do kill -9 "$p" 2>/dev/null; done
 sleep 1
 
+mkdir -p "$MODDIR/bin"
 cp /data/local/tmp/secretod-new "$DAEMON"
 chmod 755 "$DAEMON"
+
+# The module no longer ships a system/ payload. Remove the one left by 0.1.3 so
+# the next boot does not rebuild a /system mount that uninstall could dangle.
+if [ -d "$MODDIR/system" ]; then
+    rm -rf "$MODDIR/system"
+    echo "removed legacy system/ payload (effective after reboot)"
+fi
 
 # Keep the module metadata, scripts and payload in step with the repo. The
 # watchdog was stopped above, so replacing service.sh is safe.
@@ -87,17 +95,17 @@ chmod 644 "$MODDIR/module.prop" "$MODDIR/powercfg.json"
 chmod 755 "$MODDIR/service.sh" "$MODDIR/uninstall.sh"
 echo "installed: $(ls -l $DAEMON)"
 
-# Keep the module WebUI and priv-app fallback in step with the APK. KernelSU
-# serves webroot straight from the module directory, so a daemon-only deploy
-# leaves users on an old UI.
-mkdir -p "$MODDIR/webroot" "$MODDIR/system/priv-app/SecretoSpace"
+# Keep the module WebUI and APK payload in step with the repo. KernelSU serves
+# webroot straight from the module directory and customize.sh installs the APK
+# from the module root, so a daemon-only deploy leaves users on an old UI.
+mkdir -p "$MODDIR/webroot"
 cp -f /data/local/tmp/secreto-webroot-app.js "$MODDIR/webroot/app.js"
 cp -f /data/local/tmp/secreto-webroot-index.html "$MODDIR/webroot/index.html"
 cp -f /data/local/tmp/secreto-webroot-style.css "$MODDIR/webroot/style.css"
-cp -f /data/local/tmp/secreto-privapp.apk "$MODDIR/system/priv-app/SecretoSpace/SecretoSpace.apk"
-chmod 644 "$MODDIR/webroot/app.js" "$MODDIR/webroot/index.html" "$MODDIR/webroot/style.css" "$MODDIR/system/priv-app/SecretoSpace/SecretoSpace.apk"
+cp -f /data/local/tmp/secreto-module.apk "$MODDIR/SecretoSpace.apk"
+chmod 644 "$MODDIR/webroot/app.js" "$MODDIR/webroot/index.html" "$MODDIR/webroot/style.css" "$MODDIR/SecretoSpace.apk"
 rm -f /data/local/tmp/secreto-module.prop /data/local/tmp/secreto-service.sh /data/local/tmp/secreto-uninstall.sh /data/local/tmp/secreto-powercfg.json
-rm -f /data/local/tmp/secreto-webroot-app.js /data/local/tmp/secreto-webroot-index.html /data/local/tmp/secreto-webroot-style.css /data/local/tmp/secreto-privapp.apk
+rm -f /data/local/tmp/secreto-webroot-app.js /data/local/tmp/secreto-webroot-index.html /data/local/tmp/secreto-webroot-style.css /data/local/tmp/secreto-module.apk
 echo "webroot: $(sha256sum $MODDIR/webroot/app.js | cut -d' ' -f1)"
 echo "module: $(grep '^version=' $MODDIR/module.prop)"
 

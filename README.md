@@ -1,7 +1,9 @@
-# Secreto Space 0.1.2 (Samsung Galaxy A50)
+# Secreto Space 0.1.6 (Samsung Galaxy A50)
 
-> **Catatan:** UI native di `manager/` sudah tidak dipakai lagi. UI aktif adalah WebUI
-> di `module-src/webroot` (dibundel ke `hud-app/`). Kode `manager/` dibiarkan sebagai arsip.
+> **Catatan:** UI aktif adalah WebUI di `module-src/webroot` (dibundel ke
+> `hud-app/`). UI native lama (`manager/`) dan eksperimen HUD Zygisk
+> (`inproc-hud/`) sudah dihapus dari repo; keduanya masih tersedia di riwayat
+> git kalau suatu saat dibutuhkan.
 
 A game space for the Galaxy A50 (SM-A505F/GN, Exynos 9610, Mali-G72 MP3) on GSI
 and One UI. KernelSU/Magisk module with a native Rust daemon, a console app and
@@ -73,7 +75,7 @@ powershell -ExecutionPolicy Bypass -File .\deploy-device.ps1
 ```
 
 Builds the ARM daemon, builds and signs the APK, packages the ZIP, installs the
-APK, replaces the daemon and the module's webroot/priv-app payload on the
+APK as a user app, replaces the daemon and webroot inside the module on the
 device, restarts the watchdog, checks `list_games`, and relaunches the app.
 
 Deploy without rebuilding:
@@ -88,7 +90,7 @@ powershell -ExecutionPolicy Bypass -File .\deploy-device.ps1 -SkipBuild
 # 1. Compile the native binary (Android target, plain cargo build fails on Windows)
 cd secretod
 cargo build --release --target aarch64-linux-android
-Copy-Item target\aarch64-linux-android\release\secretod ..\module-src\system\bin\secretod -Force
+Copy-Item target\aarch64-linux-android\release\secretod ..\module-src\bin\secretod -Force
 
 # 2. Build and sign the APK (also syncs it into module-src for the ZIP)
 cd ..
@@ -98,22 +100,31 @@ powershell -ExecutionPolicy Bypass -File .\build-hud-apk.ps1
 python make-zip.py
 ```
 
-Install `SecretoSpace-v0.1.2-A50.zip` through KernelSU or Magisk Manager.
+Install `SecretoSpace-v0.1.6-A50.zip` through KernelSU or Magisk Manager.
 `deploy-device.ps1` is faster for day-to-day updates and needs root ADB (`su`).
 The ZIP name and the APK version are read from `module-src/module.prop`, so a
 release bump is a one-file edit.
 
 ## Uninstalling
 
-Remove the module in KernelSU/Magisk Manager. `uninstall.sh` stops the watchdog
-first, asks the daemon to restore stock with a 10 s grace period, then restores
-the saved (or A50 default) clocks, governors, TCP congestion control, DND and
-brightness mode itself if the daemon was already gone. It also removes
-`/data/powercfg.sh` and the app.
+Remove the module in KernelSU/Magisk Manager. `uninstall.sh` runs during
+post-fs-data, so it only does what is safe before the system is up: it stops the
+watchdog, asks the daemon to restore stock with a 10 s grace period, then writes
+the saved (or A50 default) clocks, governors, TCP congestion control, swappiness
+and VM pressure itself if the daemon was already gone.
+
+Anything that needs the settings, window or package services (`wm size reset`,
+`settings put`, `cmd appops`, `pm uninstall`) is written to
+`/data/adb/service.d/secreto-space-cleanup.sh`. That one-shot script waits for
+`sys.boot_completed`, restores heads-up and brightness in the **system**
+namespace, wakes slept apps and removes the app, then deletes itself. Calling
+those services directly in `uninstall.sh` blocked boot at the logo on this
+device.
 
 Exports and session history are archived to
 `/data/adb/secreto_space-backup-<timestamp>.tar.gz` before the data directory is
-deleted. If the backup fails, the data directory is kept instead.
+deleted. The stop marker is excluded from the archive, and if the backup fails
+the data directory is kept instead.
 
 ## Upgrading from FrameBoost 2.x
 
@@ -147,7 +158,8 @@ Both restore the device state when they finish. Run `smoke-test.ps1` after deplo
 
 ## Notes
 
-- `sepolicy.rule` ships the four `priv_app` IPC rules, so the module runs on an enforcing kernel without switching SELinux to permissive.
+- `sepolicy.rule` ships the four `untrusted_app` IPC rules, matching the real app domain, so the module runs on an enforcing kernel without switching SELinux to permissive.
+- The module ships no `system/` payload. `secretod` runs from `$MODDIR/bin/secretod` and `customize.sh` installs the APK as a user app. Mounting `system/` made KernelSU remove the module mid-boot and hang the boot.
 - CPU ceilings are written through a no-op-safe path that tolerates the platform's thermal clamp instead of retrying forever.
 - Runtime files: `/data/local/tmp/secreto.sock`, `secreto-snapshot.json`, `secretod.log`.
 - User data lives in `/data/adb/secreto_space/` and is never overwritten by updates.

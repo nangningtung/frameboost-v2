@@ -42,8 +42,11 @@ if [ -f "$WM_JOURNAL" ]; then
     log -t SecretoSpace "display size reset to native after an interrupted session"
 fi
 
-# Ensure daemon binary is executable
-DAEMON="$MODDIR/system/bin/secretod"
+# Ensure daemon binary is executable. It lives in the module directory, not in
+# system/bin: the module intentionally ships no system/ payload (see
+# customize.sh), so uninstalling it never leaves a mount pointing at a deleted
+# module directory during boot.
+DAEMON="$MODDIR/bin/secretod"
 LOG=/data/local/tmp/secretod.log
 chmod 755 "$DAEMON"
 

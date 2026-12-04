@@ -16,13 +16,13 @@ ui_print "*    Galaxy A50 - Exynos 9610 only     *"
 ui_print "****************************************"
 
 # Set permissions
-set_perm_recursive "$MODPATH/system/bin" 0 0 0755 0755
+set_perm_recursive "$MODPATH/bin" 0 0 0755 0755
 set_perm_recursive "$MODPATH/webroot" 0 0 0755 0644
 set_perm "$MODPATH/service.sh" 0 0 0755
 set_perm "$MODPATH/uninstall.sh" 0 0 0755
 
-# Data dir + default config (HUD in-process eksperimen tidak lagi di payload;
-# kode tetap ada di inproc-hud/ untuk penggunaan manual).
+# Data dir for runtime state. The old in-process HUD (Zygisk) experiment was
+# removed from the repo; the daemon no longer exposes the hud_inproc bridge.
 mkdir -p /data/adb/secreto_space
 
 # Migrate data from FrameBoost 2.x, then retire the old module.
@@ -41,12 +41,14 @@ if [ -d "$OLD_DATA" ]; then
     rm -rf "$OLD_DATA"
 fi
 
-# Deploy APK as system priv-app
+# Install the APK as a normal user app. The module ships no system/ payload on
+# purpose: anything mounted over /system leaves KernelSU (or a metamodule such
+# as Hybrid Mount) with a live mount whose source directory disappears when
+# KernelSU deletes the module during post-fs-data. On this device that left
+# PackageManagerService without a running 'package' service and the boot hung on
+# the logo, so the APK no longer goes into system/priv-app.
 if [ -f "$MODPATH/SecretoSpace.apk" ]; then
-    ui_print "- Installing Secreto Space as system priv-app"
-    mkdir -p "$MODPATH/system/priv-app/SecretoSpace"
-    cp -f "$MODPATH/SecretoSpace.apk" "$MODPATH/system/priv-app/SecretoSpace/SecretoSpace.apk"
-    set_perm_recursive "$MODPATH/system/priv-app" 0 0 0755 0644
+    ui_print "- Installing Secreto Space (user app)"
     pm uninstall com.a50.frameboost.hud >/dev/null 2>&1
     pm install -r -d -g "$MODPATH/SecretoSpace.apk" >/dev/null 2>&1
     appops set com.secreto.space SYSTEM_ALERT_WINDOW allow >/dev/null 2>&1

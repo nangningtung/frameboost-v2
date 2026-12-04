@@ -1,12 +1,16 @@
 # Secreto Space - restrictive SELinux rules for the app <-> daemon IPC.
 #
+# The APK is installed as a normal user app (targetSdk 36), so on this device its
+# process runs as u:r:untrusted_app:s0 (verified with `ps -AZ`). It is no longer
+# a priv-app: the module ships no system/ payload, see customize.sh.
+#
 # secretod runs in the su domain, so connect() on the unix socket is checked
 # against su (the domain that created the socket) and not against the socket's
 # file label in /data/local/tmp. Reaching the path at all still needs search on
 # shell_data_file, and the socket inode needs read/write. All four rules are
 # required; any one of them missing reproduces "IPC command failed: snapshot
 # (Permission denied)" while the app stays otherwise functional.
-allow priv_app shell_data_file dir { search read open getattr }
-allow priv_app shell_data_file sock_file { read write open getattr }
-allow priv_app su unix_stream_socket { connectto read write getattr }
-allow priv_app shell_data_file file { read open getattr }
+allow untrusted_app shell_data_file dir { search read open getattr }
+allow untrusted_app shell_data_file sock_file { read write open getattr }
+allow untrusted_app su unix_stream_socket { connectto read write getattr }
+allow untrusted_app shell_data_file file { read open getattr }
