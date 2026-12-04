@@ -16,7 +16,7 @@
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::sysfs::log_line;
 
@@ -57,6 +57,20 @@ const SMOOTH_ALPHA: f64 = 0.3;
 /// re-applies a profile.
 const PREDICT_HYSTERESIS: u32 = 3_000;
 
+/// Raw temperature below which a forecast is too speculative to act on.
+///
+/// The reactive path fires at 87°C and Samsung's HAL clamps at 80-84°C; at
+/// 68-72°C a 30 s forecast that crosses 80°C is usually a transient load
+/// spike. Acting on it dropped the GPU floor, which cooled the SoC, cleared the
+/// forecast, and re-armed it: the log showed 195 Game<->Warn pairs in a day.
+const PREDICT_ARM_TEMP: u32 = 74_000;
+
+/// Minimum time the early latch stays engaged once it fires. Dropping clocks
+/// is what invalidates the forecast, so without a dwell the pair flaps every
+/// 2-3 s. 20 s is long enough for one real heat ramp to either materialise or
+/// stall, and short enough that a false trigger costs little.
+const PREDICT_DWELL_MS: u64 = 20_000;
+
 /// Physics sanity ceiling. The decision only needs ">= 80A0C"; projecting a
 /// noisy gradient to 159A0C is mathematically valid but destroys trust in the
 /// signal and produces alarming log lines.
@@ -68,6 +82,8 @@ struct Predictor {
     gradient_ema: f64,
     /// Hysteretic early-WARN latch, see [`PREDICT_HYSTERESIS`].
     warn_latched: bool,
+    /// Dwell deadline for the latch, see [`PREDICT_DWELL_MS`].
+    hold_until: Option<Instant>,
 }
 
 impl Predictor {
@@ -78,6 +94,7 @@ impl Predictor {
             samples: s,
             gradient_ema: 0.0,
             warn_latched: false,
+            hold_until: None,
         }
     }
 
@@ -121,9 +138,20 @@ impl Predictor {
     fn update_latch(&mut self, predicted: u32) -> bool {
         let was = self.warn_latched;
         if predicted >= TEMP_PREDICT_WARN {
-            self.warn_latched = true;
+            if !self.warn_latched {
+                self.warn_latched = true;
+                self.hold_until =
+                    Some(Instant::now() + Duration::from_millis(PREDICT_DWELL_MS));
+            }
         } else if predicted.saturating_add(PREDICT_HYSTERESIS) <= TEMP_PREDICT_WARN {
-            self.warn_latched = false;
+            let held = self
+                .hold_until
+                .map(|deadline| Instant::now() < deadline)
+                .unwrap_or(false);
+            if !held {
+                self.warn_latched = false;
+                self.hold_until = None;
+            }
         }
         !was && self.warn_latched
     }
@@ -132,6 +160,7 @@ impl Predictor {
         self.samples.clear();
         self.gradient_ema = 0.0;
         self.warn_latched = false;
+        self.hold_until = None;
     }
 }
 
@@ -153,6 +182,12 @@ pub fn predict_early_warn(temp_mc: u32, reactive_warn_on: u32) -> bool {
         // dropping an active early-WARN on a single gap in readings.
         return p.warn_latched;
     };
+    // Do not start a pre-emptive throttle while the SoC is still far below the
+    // reactive threshold; an engaged latch keeps running so its dwell and
+    // release path are unaffected.
+    if temp_mc < PREDICT_ARM_TEMP && !p.warn_latched {
+        return false;
+    }
     if temp_mc >= reactive_warn_on {
         // The reactive path already covers this; no need to duplicate the log.
         return false;
@@ -230,13 +265,20 @@ pub fn warn_floor_aware(warn_min: u32, game_gpu_min: u32, avg_fps: Option<f64>) 
     if fps >= target {
         return warn_min;
     }
+    // ECO keeps its game floor below the WARN floor (260 vs 338 MHz). In that
+    // configuration a frame-starved raise must not pull the floor down, so the
+    // WARN floor wins and no bump is applied.
+    if game_gpu_min <= warn_min {
+        return warn_min;
+    }
     // Frame-starved: raise the floor one step. The step is 20 MHz (20_000 Hz
     // in the Samsung clock units), enough to hold off a ramp-down without
-    // fighting the thermal clamp.
+    // fighting the thermal clamp. Snap it to a real hardware step: the GPU
+    // node rounds unsupported values up, and an unsnapped 475 MHz broke
+    // readback verification on every keep-alive tick.
     const STEP: u32 = 20_000;
     let raised = warn_min.saturating_add(STEP);
-    // Never exceed the game's own non-WARN floor.
-    raised.min(game_gpu_min)
+    crate::sysfs::snap_gpu_freq(raised, game_gpu_min).clamp(warn_min, game_gpu_min)
 }
 
 #[cfg(test)]
@@ -270,6 +312,12 @@ mod tests {
     }
 
     #[test]
+    fn warn_floor_never_drops_below_warn_floor() {
+        // ECO: game floor (260 MHz) sits below its 338 MHz WARN floor.
+        assert_eq!(warn_floor_aware(338_000, 260_000, Some(20.0)), 338_000);
+    }
+
+    #[test]
     fn predict_early_warn_does_not_panic_on_cold_start() {
         // A fresh predictor with one sample must not warn.
         assert!(!predict_early_warn(40_000, 87_000));
@@ -288,9 +336,22 @@ mod tests {
         assert!(p.update_latch(80_000), "rising edge fires once");
         assert!(!p.update_latch(80_500), "still latched, no repeat log");
         assert!(!p.update_latch(78_000), "inside the hysteresis band, still latched");
+        assert!(p.warn_latched, "a cool forecast inside the dwell must not release");
+        p.hold_until = None; // simulate the dwell elapsing
         assert!(!p.update_latch(77_000), "falling edge clears silently");
         assert!(!p.warn_latched);
         assert!(p.update_latch(80_000), "can fire again after clearing");
+    }
+
+    #[test]
+    fn forecast_latch_dwell_blocks_flapping() {
+        let mut p = Predictor::new();
+        assert!(p.update_latch(85_000));
+        // A cold forecast one tick later (the cooling the throttle caused)
+        // must not bounce the state machine straight back to Game.
+        assert!(!p.update_latch(60_000));
+        assert!(p.warn_latched, "dwell keeps WARN engaged");
+        assert!(p.hold_until.is_some());
     }
 
     #[test]

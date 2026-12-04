@@ -139,6 +139,12 @@ Both restore the device state when they finish. Run `smoke-test.ps1` after deplo
 - User data lives in `/data/adb/secreto_space/` and is never overwritten by updates.
 - `disabled_games.list` hides games removed from the UI. Clear the file to show them again.
 - `frameboost_v2_gsi_stock_ui_ux.html` is a legacy visual reference, not shipped in the ZIP.
+- GPU floor requests are snapped to `/sys/kernel/gpu/gpu_freq_table`. Samsung rounds
+  unsupported values up (475 MHz becomes 546 MHz), so snapping first keeps the
+  write, the readback and the drift check identical.
+- AstralOptimization 4.0.0 can run at the same time: it owns cpuset, affinity, RT,
+  uclamp, WALT and FPSGO, while `secretod` owns cpufreq, GPU, thermal and net. No
+  file or knob is shared. See `PROJECT_REPORT.md` section 17 for the side-by-side test.
 - The console counts as part of an active session: opening it to press Export no longer
   ends the game session. `End session & restore` keeps it ended until Play is used again.
-- Full change log and measurements: `PROJECT_REPORT.md`, sections 15 and 16.
+- Full change log and measurements: `PROJECT_REPORT.md`, sections 15 to 17.

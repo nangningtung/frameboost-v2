@@ -1365,3 +1365,114 @@ folder export. Sekarang titik hanya dipertahankan di antara karakter nama.
 - `SecretoSpace-v0.1.1-A50.zip` 682.373 byte, SHA256 `295750D8…E41A`.
 - Commit `d1cd4f1`, `a7ca443`, `d62c478`, `784492a` — semua sudah di-push ke
   `origin/feat/manager-game-space`.
+
+## 17. Rilis 0.1.1 (lanjutan, 2026-12-04, AstralOptimization & floor GPU)
+
+Sesi ini menguji Secreto Space berdampingan dengan
+[AstralOptimization 4.0.0](https://github.com/Liliya2727/AstralOptimization/releases/tag/4.0.0),
+lalu memperbaiki dua bug yang baru terlihat karena uji itu benar-benar dijalankan.
+
+### 17.1 Tidak ada tabrakan dengan AstralOptimization 4.0.0
+
+AstralOpt dipasang sebagai binary di `/data/local/tmp` (bukan sebagai modul) supaya
+pengujian bisa dibatalkan tanpa reboot. Hasil audit path dan knob:
+
+| Area | Secreto Space | AstralOpt 4.0.0 |
+|---|---|---|
+| Modul | `/data/adb/modules/secreto_space` | `/data/adb/modules/AstralOpt` |
+| Config | `/data/adb/secreto_space` | `/data/adb/.config/AstralOpt` |
+| Binary | `secretod` | `AstralOpt` |
+| Scheduler | `renice` / `ionice` saja | cpuset, affinity, RT, uclamp, WALT, FPSGO |
+| Clock | cpufreq, GPU, thermal, net | tidak menyentuh |
+
+Tidak ada file, socket, atau knob yang dipakai bersama. Keduanya juga me-resolve
+`focus=32` dan cpuset yang sama (`little=0-3`, `big=4-7`, `prime=4-7`), tetapi
+AstralOpt hanya memindahkan thread-nya sendiri.
+
+Uji berdampingan pada sesi MLBB (preset ESPORTS): `secretod` pid 9151 dan AstralOpt
+pid 21526 hidup bersama tanpa satu pun AVC. Sampel 60 detik fase loading menunjukkan
+`avg_fps 35,6 -> 49,1`, `p1_low 2,9 -> 9,8`, `jank 5,7% -> 2,0%`; angka ini bukan
+benchmark adil karena masih loading, hanya bukti keduanya tidak saling merusak.
+Clock tetap di `policy0=1638000` / `policy4=1898000` dan sesi tetap berjalan saat
+AstralOpt di-`SIGTERM` di tengah sesi. Saat sesi berakhir, seluruh knob kembali ke
+stok dan AstralOpt tetap hidup.
+
+Catatan operasional: `SIGTERM` AstralOpt hanya memulihkan sched policy dan sysctl;
+direktori `/dev/cpuset/AstralOpt/*` tertinggal. Thread yang tersisa harus dipindah ke
+`/dev/cpuset/background/tasks` sebelum tier dan parent-nya di-`rmdir`. Di kernel ini
+sysctl RT bersifat read-only dan WALT/FPSGO tidak tersedia di Exynos, jadi bagian itu
+no-op.
+
+### 17.2 Floor GPU 475000 yang tidak pernah cocok
+
+Smoke test gagal karena 156 baris `keepalive re-apply failed`. Semuanya berasal dari
+satu nilai: `warn_floor_aware` menaikkan floor 455000 dengan `+20_000`, menghasilkan
+475000. Node GPU Samsung hanya menerima step di `gpu_freq_table`
+(`260000 338000 385000 455000 546000 572000 683000 764000 839000 949000 1053000`),
+sehingga kernel membulatkan 475000 ke 546000. Readback `write_verified` menuntut
+kecocokan persis, jadi setiap keep-alive (5 detik) melaporkan mismatch.
+
+Perbaikan:
+- `sysfs::snap_gpu_freq(target, ceiling)` membaca `gpu_freq_table` dan memilih step
+  terkecil `>= target`, tidak pernah di atas `ceiling`; jika ceiling berada di antara
+  dua step, dipakai step terbesar `<= ceiling`. Tanpa tabel, helper jatuh ke clamp
+  biasa agar apply tidak mati.
+- `apply::effective_targets` memakai helper itu, jadi tulis dan readback selalu sama.
+- `warn_floor_aware` men-snap hasil raise dan tidak pernah turun di bawah `warn_min`.
+  Ini penting untuk preset ECO: `gpu_min=260000` lebih rendah dari `warn_min=338000`,
+  sehingga raise tidak boleh menarik floor ke bawah.
+
+### 17.3 Predictor thermal berhenti memicu WARN terlalu dini
+
+Log lama berisi 195 pasang transisi `Game <-> Warn` dalam sehari, semuanya prediktif
+(di bawah 87 °C), mayoritas pada 68-74 °C, dengan burst 2-3 detik. Penyebabnya:
+menurunkan clock mendinginkan SoC, forecast langsung turun, latch lepas, lalu naik lagi.
+
+Perbaikan di `thermal.rs`:
+- `PREDICT_ARM_TEMP = 74 °C`: forecast tidak boleh memulai throttle saat suhu masih
+  jauh di bawah ambang reaktif.
+- `PREDICT_DWELL_MS = 20 detik`: setelah latch menyala, WARN ditahan minimal 20 detik
+  agar penurunan clock tidak langsung membatalkan forecast-nya sendiri.
+- `daemon.rs` hanya menjalankan predictor saat sesi game aktif, sehingga panas
+  setelah sesi berakhir tidak lagi memicu WARN.
+
+### 17.4 Log keep-alive tidak lagi spam
+
+Baris `fps floor: WARN gpu_min ...` dulu dicetak setiap 5 detik selama sesi karena
+dibandingkan dengan konstanta profil, bukan dengan nilai knob saat itu. Sekarang baris
+hanya dicetak ketika `gpu_min_clock` benar-benar berbeda dari target, sehingga satu
+sesi 94 detik menghasilkan satu baris, bukan belasan.
+
+### 17.5 Verifikasi
+
+| Cek | Hasil |
+|---|---|
+| Unit test di perangkat | **47/47 PASS** (5 test baru: snap GPU, ceiling, fallback, ECO guard, dwell) |
+| `smoke-test.ps1` | **PASS** (IDLE, modul 0.1.1, `no keepalive errors count=0`) |
+| Sesi MLBB 94 detik | 3 transisi (Idle -> Game -> Warn -> Idle), **0** `re-apply`, **0** mismatch |
+| Floor GPU saat WARN | 546000 (step valid), bukan 475000 |
+| Restore setelah sesi | `gpu_min=260000`, `cpu4 min=1040000`, `cpu4 max=2314000`, DND=1 |
+| SELinux / AVC | `Enforcing`, 0 denial untuk `secretod` |
+| `test-recorder.ps1` | **PASS** (export 42 sampel, segmen pendek dibuang, `kill -9` pulih) |
+| `test-retention.ps1` | **PASS** (30 sesi; 20.703.105 byte <= 20 MiB) |
+
+### 17.6 Insiden: export lama terhapus saat bersih-bersih
+
+Saat membersihkan sisa uji AstralOpt, seluruh isi
+`/data/adb/secreto_space/exports` ikut terhapus. Yang hilang adalah CSV per-detik sesi
+lama (MLBB 2026-12-03 22:59/23:01; chess 2026-12-03 14:55/23:26; 2026-12-04
+00:29/11:39). Ringkasan metriknya masih ada di `session_history.json` (15.558 byte)
+dan `session_last.json`, tetapi CSV-nya tidak bisa dipulihkan.
+
+Penyebabnya bukan daemon: skrip `test-recorder.ps1` dan `test-retention.ps1` memang
+menghapus folder export sebagai bagian dari pengujian. Keduanya sekarang membuat
+backup di `/data/local/tmp/secreto-exports-backup`, memulihkannya di blok `finally`
+(atau `trap` bila gagal), dan baru menghapus backup setelah restore berhasil.
+
+### 17.7 Artefak & Git
+
+- `secretod` 734.032 byte, SHA256 `7DEF0964...F76F2ADD`.
+- `SecretoSpace.apk` 116.855 byte, SHA256 `B2B5548F...523D51`.
+- `SecretoSpace-v0.1.1-A50.zip` 682.725 byte, SHA256 `1E66C2B6...9863365`.
+- Tidak ada perubahan pada format data pengguna; upgrade tidak memerlukan reboot
+  tambahan di luar aktivasi modul yang sudah ada.

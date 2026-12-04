@@ -57,8 +57,15 @@ Write-Host "=== 0. preflight ==="
 $b = Ipc "binder_status"
 Check ($b.native -eq $true) "native foreground (code=$($b.code))" "$($b | ConvertTo-Json -Compress)"
 Ipc "session_end" | Out-Null
-ShellRoot "rm -f /data/adb/secreto_space/exports/*" | Out-Null
-Write-Host "  cleared exports"
+# This test owns the exports directory while it runs. Keep the real files aside
+# and restore them on both success and failure; the old code wiped them twice.
+ShellRoot "rm -rf /data/local/tmp/secreto-exports-backup; if [ -d /data/adb/secreto_space/exports ]; then cp -a /data/adb/secreto_space/exports /data/local/tmp/secreto-exports-backup; fi; rm -f /data/adb/secreto_space/exports/*" | Out-Null
+trap {
+    ShellRoot "rm -rf /data/adb/secreto_space/exports; if [ -d /data/local/tmp/secreto-exports-backup ]; then cp -a /data/local/tmp/secreto-exports-backup /data/adb/secreto_space/exports; rm -rf /data/local/tmp/secreto-exports-backup; fi" | Out-Null
+    Write-Host "  FAILED - exports restored from backup"
+    exit 1
+}
+Write-Host "  exports backed up and cleared"
 
 # Make sure a session is active. The daemon auto-starts one when the game gets
 # foreground; a manual start is the deterministic fallback.
@@ -117,6 +124,6 @@ Ipc "session_export_delete $crashStem" | Out-Null
 
 Write-Host "=== 4. cleanup ==="
 Ipc "session_end" | Out-Null
-ShellRoot "rm -f /data/adb/secreto_space/exports/*" | Out-Null
+ShellRoot "rm -rf /data/adb/secreto_space/exports; if [ -d /data/local/tmp/secreto-exports-backup ]; then cp -a /data/local/tmp/secreto-exports-backup /data/adb/secreto_space/exports; rm -rf /data/local/tmp/secreto-exports-backup; fi" | Out-Null
 & $adb -s $Serial shell "input keyevent KEYCODE_HOME" | Out-Null
 Write-Host "ALL PASS - recorder / exporter verified on $Serial"

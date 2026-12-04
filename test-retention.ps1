@@ -58,6 +58,10 @@ function Check([bool]$ok, [string]$label, [string]$detail = "") {
     if ($ok) { Write-Host "  PASS  $label" } else { throw "FAIL: $label $detail" }
 }
 
+# The stress writes and the finally-block wipe are destructive. Keep a copy of
+# any real exports and put it back when the run ends, pass or fail.
+Root "rm -rf /data/local/tmp/secreto-exports-backup; if [ -d /data/adb/secreto_space/exports ]; then cp -a /data/adb/secreto_space/exports /data/local/tmp/secreto-exports-backup; fi" | Out-Null
+
 try {
     Write-Host "=== A. 35 tiny exports -> 30 session cap ==="
     $made = Root "sh /data/local/tmp/fb-stress.sh tiny 35"
@@ -78,6 +82,6 @@ try {
 
     Write-Host "ALL PASS - retention verified on $Serial"
 } finally {
-    Root "rm -f /data/adb/secreto_space/exports/*" | Out-Null
-    Write-Host "  cleaned exports"
+    Root "rm -rf /data/adb/secreto_space/exports; if [ -d /data/local/tmp/secreto-exports-backup ]; then cp -a /data/local/tmp/secreto-exports-backup /data/adb/secreto_space/exports; rm -rf /data/local/tmp/secreto-exports-backup; fi" | Out-Null
+    Write-Host "  exports restored (test artifacts removed)"
 }

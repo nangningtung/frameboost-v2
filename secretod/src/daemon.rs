@@ -161,13 +161,6 @@ impl AutoDaemon {
         };
         let temp_big = read_u32("/sys/class/thermal/thermal_zone0/temp");
 
-        // Predictive thermal: if the gradient forecast says we are heading
-        // into WARN before the raw temperature gets there, pull the trigger
-        // early so Samsung's 80-84°C HAL clamp is never the first throttle.
-        // The predictor only fires on a sustained positive gradient, so a
-        // flat or falling temperature never false-triggers.
-        let predict_warn = crate::thermal::predict_early_warn(temp_big, TEMP_WARN_ON);
-
         if is_game {
             self.miss_count = 0;
             if self.current_game != fg {
@@ -206,6 +199,15 @@ impl AutoDaemon {
         }
 
         let in_game = is_game || (self.miss_count < TRANSITION_MISSES && !self.current_game.is_empty());
+
+        // Predictive thermal: only while a session is live. Running it while
+        // idle fed post-game heat into the model and could latch WARN after the
+        // session had already ended.
+        let predict_warn = if in_game {
+            crate::thermal::predict_early_warn(temp_big, TEMP_WARN_ON)
+        } else {
+            false
+        };
 
         // State machine evaluation
         let next_state = match self.state {
@@ -373,8 +375,13 @@ impl AutoDaemon {
             } else {
                 prof.gpu_min
             };
-            // Log only when the FPS floor actually raised the value.
-            if self.state == DaemonState::Warn && target > base_warn_min {
+            // Log only when the FPS floor actually raises the knob. Keep-alive
+            // runs every 5 s; comparing against the profile constant alone
+            // repeated this line for the whole session even once 546 MHz held.
+            if self.state == DaemonState::Warn
+                && target > base_warn_min
+                && crate::sysfs::read_u32(crate::apply::GPU_MIN) != target
+            {
                 log_line(&format!(
                     "fps floor: WARN gpu_min {} -> {} (frame-starved)",
                     base_warn_min, target

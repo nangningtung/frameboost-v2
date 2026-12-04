@@ -1,5 +1,5 @@
 use crate::snapshot::StockSnapshot;
-use crate::sysfs::{log_line, read_file, read_u32, write_max, write_verified};
+use crate::sysfs::{log_line, read_file, read_u32, snap_gpu_freq, write_max, write_verified};
 
 /// Applies a profile to GPU and CPU clusters with readback verification.
 /// If any write fails its readback, the function rolls back all changed knobs
@@ -24,7 +24,7 @@ pub struct ApplyReport {
 }
 
 const GPU_GOV: &str = "/sys/kernel/gpu/gpu_governor";
-const GPU_MIN: &str = "/sys/kernel/gpu/gpu_min_clock";
+pub(crate) const GPU_MIN: &str = "/sys/kernel/gpu/gpu_min_clock";
 const GPU_MAX: &str = "/sys/kernel/gpu/gpu_max_clock";
 const CPU0_GOV: &str = "/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor";
 const CPU4_GOV: &str = "/sys/devices/system/cpu/cpu4/cpufreq/scaling_governor";
@@ -46,7 +46,9 @@ fn clamp_min(target: u32, max_path: &str) -> u32 {
 
 fn effective_targets(profile: &BoostProfile) -> (u32, u32, u32) {
     (
-        clamp_min(profile.gpu_min, GPU_MAX),
+        // The GPU node only stores hardware steps; snapping here keeps the
+        // write and the readback (and therefore profile_drifted) identical.
+        snap_gpu_freq(profile.gpu_min, read_u32(GPU_MAX)),
         clamp_min(profile.cpu0_min, CPU0_MAX),
         clamp_min(profile.cpu4_min, CPU4_MAX),
     )
