@@ -1,4 +1,4 @@
-# Secreto Space 0.1.6 (Samsung Galaxy A50)
+# Secreto Space 0.1.7 (Samsung Galaxy A50)
 
 > **Catatan:** UI aktif adalah WebUI di `module-src/webroot` (dibundel ke
 > `hud-app/`). UI native lama (`manager/`) dan eksperimen HUD Zygisk
@@ -100,7 +100,7 @@ powershell -ExecutionPolicy Bypass -File .\build-hud-apk.ps1
 python make-zip.py
 ```
 
-Install `SecretoSpace-v0.1.6-A50.zip` through KernelSU or Magisk Manager.
+Install `SecretoSpace-v0.1.7-A50.zip` through KernelSU or Magisk Manager.
 `deploy-device.ps1` is faster for day-to-day updates and needs root ADB (`su`).
 The ZIP name and the APK version are read from `module-src/module.prop`, so a
 release bump is a one-file edit.

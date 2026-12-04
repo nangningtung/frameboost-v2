@@ -46,7 +46,9 @@ if (-not $Serial) { throw "No ADB device connected" }
 Write-Host "Device: $Serial"
 
 Write-Host "=== 4. Install APK ==="
-& $adb -s $Serial uninstall com.a50.frameboost.hud | Out-Null
+# The HUD is a normal user app since 0.1.6, so a plain `-r` reinstall keeps the
+# WebView state. The old priv-app package id is only cleaned up if present.
+& $adb -s $Serial uninstall com.a50.frameboost.hud 2>$null | Out-Null
 & $adb -s $Serial install -r "$root\hud-app\SecretoSpace.apk"
 
 Write-Host "=== 5. Deploy daemon and module payload (root) ==="

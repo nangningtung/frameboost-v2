@@ -1,6 +1,6 @@
 # Secreto Space - Project Report
 
-Status: **0.1.6 (2026-12-04) - rilis untuk A50; semua fitur inti terverifikasi di device; uninstall mengembalikan seluruh knob stok dan mengarsipkan data pengguna tanpa memblokir boot; modul tidak lagi mengirim payload `system/`, daemon berjalan dari `$MODDIR/bin/secretod`; side panel keluar-masuk game instan (245-375 ms); state terakhir tersimpan di semua lapisan; capture preset + timer + tanpa batas waktu + aksen dinamis di side panel; renice + ionice game berjurnal; kontrak powercfg.json kompatibel Scene; standby hint + fail-safe apply + polling adaptif; daemon panic-resilient (catch_unwind + lock anti-poison); eksperimen HUD in-process dan app manager native sudah dihapus (tersedia di riwayat git); tombol KernelSU access di WebUI; cover flow flat + tema statis + daemon snapshot tanpa fork subproses; IPC `untrusted_app` berjalan di kernel enforcing tanpa permissive**  
+Status: **0.1.7 (2026-12-04) - rilis untuk A50; semua fitur inti terverifikasi di device; uninstall mengembalikan seluruh knob stok dan mengarsipkan data pengguna tanpa memblokir boot; modul tidak lagi mengirim payload `system/`, daemon berjalan dari `$MODDIR/bin/secretod`; dialog View/Copy export membaca JSON satu baris sehingga data tampil utuh; side panel keluar-masuk game instan (245-375 ms); state terakhir tersimpan di semua lapisan; capture preset + timer + tanpa batas waktu + aksen dinamis di side panel; renice + ionice game berjurnal; kontrak powercfg.json kompatibel Scene; standby hint + fail-safe apply + polling adaptif; daemon panic-resilient (catch_unwind + lock anti-poison); eksperimen HUD in-process dan app manager native sudah dihapus (tersedia di riwayat git); tombol KernelSU access di WebUI; cover flow flat + tema statis + daemon snapshot tanpa fork subproses; IPC `untrusted_app` berjalan di kernel enforcing tanpa permissive**  
 Device uji: `RR8M50C0W8T` (Samsung Galaxy A50, GSI API 36)  
 
 ---
@@ -339,7 +339,7 @@ Output:
 - `hud-app/SecretoSpace.apk`
 - `module-src/bin/secretod`
 - `module-src/SecretoSpace.apk`
-- `SecretoSpace-v0.1.6-A50.zip`
+- `SecretoSpace-v0.1.7-A50.zip`
 
 Catatan deploy:
 
@@ -1655,3 +1655,34 @@ Uninstall diuji end-to-end dua kali: pada build 0.1.4 dan 0.1.6. Keduanya mencap
 `boot_completed` tanpa hang, memulihkan seluruh knob stok, dan mengarsipkan data
 pengguna. Setelah uji terakhir, modul 0.1.6 dipasang ulang dan data pengguna
 dipulihkan dari arsip; state akhir diverifikasi dengan smoke test.
+
+## 21. Rilis 0.1.7 (2026-12-04, View/Copy export membaca JSON satu baris)
+
+### 21.1 Perubahan
+
+- **Respons export satu baris**: `session.rs::export_read` memvalidasi lalu memadatkan JSON lewat `compact_json` sebelum dikirim. `IpcClient.sendCommand` hanya membaca satu baris, sehingga JSON pretty-print sebelumnya terpotong menjadi `{` dan memicu alert `Export data unreadable.`.
+- **Unit test**: `export_json_is_compacted_to_one_line` memastikan hasil satu baris dan JSON rusak ditolak.
+- **Versi APK mengikuti `module.prop`**: `build-hud-apk.ps1` menambahkan `--replace-version`; tanpa itu `aapt2` mempertahankan placeholder di manifest dan APK tetap 0.1.6 meski `module.prop` sudah 0.1.7.
+- **Deploy**: `deploy-device.ps1` memakai `adb install -r` untuk `com.secreto.space` agar state WebView tidak hilang, dan hanya membersihkan paket lama `com.a50.frameboost.hud`.
+- **Versi**: `0.1.7 / 1007`, webroot `v0.1.7-ui28`.
+
+### 21.2 Verifikasi 2026-12-04
+
+| Cek | Hasil |
+|---|---|
+| Unit test Rust di A50 | **48/48 PASS** |
+| `session_export` via socket | 1 baris, 421 B, JSON valid |
+| View export 13.47 | Game/Preset/Duration 76 s/Avg FPS 40.8/Samples 69/Max temp 83 °C |
+| View export 13.37 | Duration 94 s/Avg FPS 45/Samples 87 |
+| Copy export | tombol `Copied!`, tanpa alert |
+| Smoke test | **PASS** (module v0.1.7, APK 1007, webroot/APK/daemon match, 0 keepalive error) |
+| Data pengguna | 10 sesi + 3 export tetap tampil setelah reinstall APK |
+| SELinux | `Enforcing` |
+
+### 21.3 Artefak
+
+| Artefak | Ukuran | SHA256 |
+|---|---|---|
+| `SecretoSpace-v0.1.7-A50.zip` | 577.955 B | `4c88e95e...b716ea1` |
+| `module-src/bin/secretod` | 732.616 B | `731ca706...7921c9f` |
+| `module-src/SecretoSpace.apk` | 116.854 B | `cd98c529...668b43f` |

@@ -972,10 +972,17 @@ pub fn export_list(pkg: &str) -> Vec<ExportEntry> {
 pub fn export_read(stem: &str) -> Option<String> {
     let path = format!("{EXPORT_DIR}/{}.json", safe_name(stem));
     let raw = fs::read_to_string(&path).ok()?;
-    // Validate it parses before returning, so the WebUI never gets a truncated
-    // file from a crash mid-write.
-    serde_json::from_str::<serde_json::Value>(&raw).ok()?;
-    Some(raw)
+    // Validate and minify before returning. The export file is pretty-printed,
+    // but `IpcClient` reads a single line, so a multi-line reply arrives as
+    // just "{" and the WebUI cannot parse it.
+    compact_json(&raw)
+}
+
+/// Parse a JSON document and re-emit it on one line, safe for the line-based
+/// IPC channel.
+fn compact_json(raw: &str) -> Option<String> {
+    let value = serde_json::from_str::<serde_json::Value>(raw).ok()?;
+    serde_json::to_string(&value).ok()
 }
 
 /// Delete an export file pair (JSON + CSV).
@@ -1493,6 +1500,18 @@ mod tests {
     fn rounding_is_one_decimal() {
         assert_eq!(round1(62.44), 62.4);
         assert_eq!(round1(62.45), 62.5);
+    }
+
+    #[test]
+    fn export_json_is_compacted_to_one_line() {
+        let pretty = "{\n  \"version\": 2,\n  \"summary\": {\"duration_s\": 76},\n  \"samples\": 69\n}";
+        let out = compact_json(pretty).expect("valid JSON must compact");
+        assert_eq!(
+            out,
+            "{\"samples\":69,\"summary\":{\"duration_s\":76},\"version\":2}"
+        );
+        assert!(!out.contains('\n'));
+        assert!(compact_json("{\"broken\":").is_none());
     }
 
     #[test]

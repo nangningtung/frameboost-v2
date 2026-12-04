@@ -117,6 +117,9 @@ Invoke-Tool $aapt2 @(
     "--manifest", $manifest,
     "--min-sdk-version", $minSdk,
     "--target-sdk-version", $targetSdk,
+    # aapt2 only injects the version when the manifest has none, so ask it to
+    # replace the placeholder values. module.prop stays the single source.
+    "--replace-version",
     "--version-code", $versionCode,
     "--version-name", $versionName,
     "--java", "$buildDir\gen",
