@@ -1148,6 +1148,273 @@ pub fn apply_summary() -> HarmonyApplyResult {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Phase 3: preset synchronization adapters and recommendations (read-only).
+// ---------------------------------------------------------------------------
+
+const POWERCFG_SCRIPT: &str = "/data/powercfg.sh";
+const GLOBAL_PRESET: &str = "/data/adb/secreto_space/global_preset";
+
+/// A read-only view of an external preset synchronization adapter.
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct SyncAdapter {
+    pub name: String,
+    pub state: String,
+    pub detail: String,
+    pub last_sync: u64,
+    pub writable: bool,
+}
+
+/// A read-only, advisory recommendation derived from the harmony report.
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct Recommendation {
+    pub id: String,
+    pub severity: String,
+    pub title: String,
+    pub detail: String,
+    pub action: String,
+    pub modules: Vec<String>,
+}
+
+fn mtime_secs(path: &Path) -> u64 {
+    fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// True when a process matching `id`/`module_path` exists under `proc_root`.
+/// Reuses the Phase 1 process scan and registry pattern matching.
+fn has_matching_process(proc_root: &Path, id: &str, module_path: &Path) -> bool {
+    let reg = registry_for(id);
+    let modules = vec![(id.to_string(), module_path.to_path_buf(), reg)];
+    for proc in scan_procs(proc_root) {
+        if match_proc(&proc, &modules).is_some() {
+            return true;
+        }
+    }
+    false
+}
+
+/// Path-injectable version of [`sync_status`] so the adapter logic can be
+/// unit tested without touching the device. Reads only; performs no writes.
+fn sync_status_from(
+    modules_dir: &Path,
+    config_root: &Path,
+    proc_root: &Path,
+    powercfg_script: &Path,
+    global_preset: &Path,
+    modules: &[ModuleInfo],
+) -> Vec<SyncAdapter> {
+    let mut out: Vec<SyncAdapter> = Vec::new();
+    let mut emitted: HashSet<String> = HashSet::new();
+
+    // 1. Encore: read-only monitor of its module and config directory.
+    {
+        let module = modules_dir.join("encore");
+        let config = config_root.join("encore");
+        let adapter = if !module.exists() {
+            SyncAdapter {
+                name: "encore".to_string(),
+                state: "not_installed".to_string(),
+                detail: "Encore not installed".to_string(),
+                last_sync: 0,
+                writable: false,
+            }
+        } else {
+            let state = if has_matching_process(proc_root, "encore", &module) {
+                "active"
+            } else {
+                "ready"
+            };
+            let config_note = if config.exists() {
+                "config dir present"
+            } else {
+                "config dir absent"
+            };
+            SyncAdapter {
+                name: "encore".to_string(),
+                state: state.to_string(),
+                detail: format!(
+                    "Encore module installed ({}); write adapter pending verification (Phase 3 is read-only).",
+                    config_note
+                ),
+                last_sync: 0,
+                writable: false,
+            }
+        };
+        emitted.insert(adapter.name.clone());
+        out.push(adapter);
+    }
+
+    // 2. powercfg: Scene/uperf global preset contract (informational only).
+    {
+        let supported = powercfg_script.exists();
+        let adapter = SyncAdapter {
+            name: "powercfg".to_string(),
+            state: if supported { "ready" } else { "unsupported" }.to_string(),
+            detail: if supported {
+                "Scene/uperf contract: /data/powercfg.sh is the powercfg entry point; Secreto Space exposes global_preset as an informational preset (no writes in Phase 3).".to_string()
+            } else {
+                "Scene/uperf powercfg script not found; global preset unsupported.".to_string()
+            },
+            last_sync: if global_preset.exists() { mtime_secs(global_preset) } else { 0 },
+            writable: false,
+        };
+        emitted.insert(adapter.name.clone());
+        out.push(adapter);
+    }
+
+    // 3. AstralOpt: read-only monitor; owns sched_rt with no knob overlap.
+    {
+        let module = modules_dir.join("AstralOpt");
+        let config = config_root.join("AstralOpt");
+        let tune = config.join("tune.conf");
+        let adapter = if !module.exists() {
+            SyncAdapter {
+                name: "AstralOpt".to_string(),
+                state: "not_installed".to_string(),
+                detail: "AstralOpt not installed".to_string(),
+                last_sync: 0,
+                writable: false,
+            }
+        } else {
+            let state = if has_matching_process(proc_root, "AstralOpt", &module) {
+                "active"
+            } else {
+                "ready"
+            };
+            SyncAdapter {
+                name: "AstralOpt".to_string(),
+                state: state.to_string(),
+                detail: "AstralOpt owns sched_rt; Secreto Space has no overlapping knobs and only monitors (read-only).".to_string(),
+                last_sync: if tune.exists() { mtime_secs(&tune) } else { 0 },
+                writable: false,
+            }
+        };
+        emitted.insert(adapter.name.clone());
+        out.push(adapter);
+    }
+
+    // 4. Any other enabled module claiming a Secreto domain is an overlapping
+    // tuner with no verified write adapter. Emitted names are deduplicated.
+    let mut others: Vec<&ModuleInfo> = modules
+        .iter()
+        .filter(|m| {
+            m.enabled
+                && m.id != "secreto_space"
+                && !emitted.contains(&m.id)
+                && m.domains.iter().any(|d| SECRETO_DOMAINS.contains(&d.as_str()))
+        })
+        .collect();
+    others.sort_by(|a, b| a.id.cmp(&b.id));
+    let mut seen: HashSet<String> = HashSet::new();
+    for m in others {
+        if !seen.insert(m.id.clone()) {
+            continue;
+        }
+        out.push(SyncAdapter {
+            name: m.id.clone(),
+            state: "unsupported".to_string(),
+            detail: "overlapping tuner; no verified write adapter".to_string(),
+            last_sync: 0,
+            writable: false,
+        });
+    }
+
+    out
+}
+
+/// Read-only preset synchronization adapter status from the live filesystem
+/// and the cached harmony report. No sysfs or config writes.
+pub fn sync_status() -> Vec<SyncAdapter> {
+    let report = cached(CACHE_TTL);
+    sync_status_from(
+        Path::new(MODULES_DIR),
+        Path::new(CONFIG_ROOT),
+        Path::new(PROC_DIR),
+        Path::new(POWERCFG_SCRIPT),
+        Path::new(GLOBAL_PRESET),
+        &report.modules,
+    )
+}
+
+fn duplicate_role_title(c: &Conflict) -> String {
+    match c.domain.as_str() {
+        "attestation" => "Duplicate attestation modules".to_string(),
+        "zygisk_hook" => "Duplicate Zygisk layers".to_string(),
+        "touch" => "Duplicate touch modules".to_string(),
+        _ => "Duplicate role modules".to_string(),
+    }
+}
+
+/// Pure recommendation derivation from a report. Deterministic and deduped by id.
+fn recommend_from(report: &HarmonyReport) -> Vec<Recommendation> {
+    let mut out = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for c in &report.conflicts {
+        let rec = match c.kind.as_str() {
+            "duplicate_role" => Some(Recommendation {
+                id: c.id.clone(),
+                severity: c.severity.clone(),
+                title: duplicate_role_title(c),
+                detail: c.message.clone(),
+                action: "advisory".to_string(),
+                modules: c.modules.clone(),
+            }),
+            "resource_overhead" => Some(Recommendation {
+                id: c.id.clone(),
+                severity: c.severity.clone(),
+                title: "High memory overhead".to_string(),
+                detail: c.message.clone(),
+                action: "advisory".to_string(),
+                modules: c.modules.clone(),
+            }),
+            "module_down" => Some(Recommendation {
+                id: c.id.clone(),
+                severity: c.severity.clone(),
+                title: "Module stopped".to_string(),
+                detail: c.message.clone(),
+                action: "advisory".to_string(),
+                modules: c.modules.clone(),
+            }),
+            "log_error" => Some(Recommendation {
+                id: c.id.clone(),
+                severity: c.severity.clone(),
+                title: "Module log errors".to_string(),
+                detail: c.message.clone(),
+                action: "advisory".to_string(),
+                modules: c.modules.clone(),
+            }),
+            "domain_overlap" => Some(Recommendation {
+                id: c.id.clone(),
+                severity: c.severity.clone(),
+                title: "Tuning domain overlap".to_string(),
+                detail: format!(
+                    "{} Secreto Space yields overlapping knobs to the owning module(s).",
+                    c.message
+                ),
+                action: "yield".to_string(),
+                modules: c.modules.clone(),
+            }),
+            _ => None,
+        };
+        if let Some(rec) = rec {
+            if seen.insert(rec.id.clone()) {
+                out.push(rec);
+            }
+        }
+    }
+    out
+}
+
+/// Read-only, advisory recommendations derived from the cached report.
+pub fn recommend() -> Vec<Recommendation> {
+    recommend_from(&cached(CACHE_TTL))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1483,5 +1750,157 @@ mod tests {
         fs::remove_file(&node).unwrap();
         let gone = fs::read_to_string(&node).map(|s| s.trim().to_string()).unwrap_or_default();
         assert!(!is_drift("1400000", &gone));
+    }
+
+    // ---- Phase 3 tests -----------------------------------------------------
+
+    #[test]
+    fn sync_status_from_reports_not_installed_ready_and_active() {
+        let t = TmpTree::new("sync");
+        let script = t.root.join("powercfg.sh");
+        let preset = t.root.join("global_preset");
+
+        // Nothing present: all three adapters are in their fallback states.
+        let v = sync_status_from(&t.modules, &t.config, &t.proc_dir, &script, &preset, &[]);
+        assert_eq!(v.len(), 3);
+        assert_eq!(v[0].name, "encore");
+        assert_eq!(v[0].state, "not_installed");
+        assert_eq!(v[0].detail, "Encore not installed");
+        assert_eq!(v[1].name, "powercfg");
+        assert_eq!(v[1].state, "unsupported");
+        assert_eq!(v[2].name, "AstralOpt");
+        assert_eq!(v[2].state, "not_installed");
+        assert!(v.iter().all(|a| !a.writable && a.last_sync == 0));
+
+        // Install modules, config, script and preset.
+        fs::create_dir_all(t.modules.join("encore")).unwrap();
+        fs::create_dir_all(t.config.join("encore")).unwrap();
+        fs::create_dir_all(t.modules.join("AstralOpt")).unwrap();
+        let tune = t.config.join("AstralOpt").join("tune.conf");
+        fs::create_dir_all(tune.parent().unwrap()).unwrap();
+        fs::write(&tune, "policy=none\n").unwrap();
+        fs::write(&script, "#!/system/bin/sh\n").unwrap();
+        fs::write(&preset, "preset=perf\n").unwrap();
+
+        let v = sync_status_from(&t.modules, &t.config, &t.proc_dir, &script, &preset, &[]);
+        assert_eq!(v[0].state, "ready");
+        assert!(v[0].detail.contains("config dir present"));
+        assert!(v[0].detail.contains("read-only"));
+        assert_eq!(v[1].state, "ready");
+        assert!(v[1].last_sync > 0);
+        assert_eq!(v[2].state, "ready");
+        assert!(v[2].last_sync > 0);
+        assert!(v[2].detail.contains("sched_rt"));
+        assert!(v.iter().all(|a| !a.writable));
+
+        // Matching fake processes flip both module adapters to active.
+        t.add_proc(100, "encore", "encore", 1024);
+        t.add_proc(101, "AstralOpt", "AstralOpt", 1024);
+        let v = sync_status_from(&t.modules, &t.config, &t.proc_dir, &script, &preset, &[]);
+        assert_eq!(v[0].state, "active");
+        assert_eq!(v[2].state, "active");
+    }
+
+    #[test]
+    fn sync_status_from_flags_overlapping_tuners_without_duplicate_encore() {
+        let t = TmpTree::new("sync-overlap");
+        fs::create_dir_all(t.modules.join("encore")).unwrap();
+        let mods = vec![
+            ModuleInfo {
+                id: "encore".to_string(),
+                enabled: true,
+                domains: vec!["cpu_freq".to_string(), "gpu_freq".to_string()],
+                ..Default::default()
+            },
+            ModuleInfo {
+                id: "secreto_space".to_string(),
+                enabled: true,
+                domains: vec!["cpu_freq".to_string()],
+                ..Default::default()
+            },
+            ModuleInfo {
+                id: "peer_tuner".to_string(),
+                enabled: true,
+                domains: vec!["thermal".to_string()],
+                ..Default::default()
+            },
+            ModuleInfo {
+                id: "disabled_tuner".to_string(),
+                enabled: false,
+                domains: vec!["net".to_string()],
+                ..Default::default()
+            },
+        ];
+        let v = sync_status_from(&t.modules, &t.config, &t.proc_dir, &t.root.join("no-script"), &t.root.join("no-preset"), &mods);
+        let names: Vec<&str> = v.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, vec!["encore", "powercfg", "AstralOpt", "peer_tuner"]);
+        let peer = v.iter().find(|a| a.name == "peer_tuner").unwrap();
+        assert_eq!(peer.state, "unsupported");
+        assert_eq!(peer.detail, "overlapping tuner; no verified write adapter");
+        assert!(!peer.writable);
+        assert_eq!(peer.last_sync, 0);
+        assert_eq!(names.iter().filter(|n| **n == "encore").count(), 1);
+    }
+
+    #[test]
+    fn recommend_from_is_deterministic_and_deduped_by_id() {
+        let mut rep = HarmonyReport::default();
+        rep.conflicts.push(Conflict {
+            id: "duplicate-attestation".to_string(),
+            severity: "warning".to_string(),
+            kind: "duplicate_role".to_string(),
+            modules: vec!["integrity-box".to_string(), "teesim".to_string()],
+            domain: "attestation".to_string(),
+            action: "advisory".to_string(),
+            message: "Multiple attestation modules are active".to_string(),
+        });
+        // Same id repeated: must be emitted only once.
+        rep.conflicts.push(Conflict {
+            id: "duplicate-attestation".to_string(),
+            severity: "warning".to_string(),
+            kind: "duplicate_role".to_string(),
+            modules: vec!["integrity-box".to_string(), "teesim".to_string()],
+            domain: "attestation".to_string(),
+            action: "advisory".to_string(),
+            message: "Multiple attestation modules are active".to_string(),
+        });
+        rep.conflicts.push(Conflict {
+            id: "overlap-cpu_freq-encore".to_string(),
+            severity: "warning".to_string(),
+            kind: "domain_overlap".to_string(),
+            modules: vec!["encore".to_string(), "secreto_space".to_string()],
+            domain: "cpu_freq".to_string(),
+            action: "yield".to_string(),
+            message: "cpu_freq is also claimed by encore".to_string(),
+        });
+        rep.conflicts.push(Conflict {
+            id: "rss-teesim".to_string(),
+            severity: "info".to_string(),
+            kind: "resource_overhead".to_string(),
+            modules: vec!["teesim".to_string()],
+            domain: String::new(),
+            action: "advisory".to_string(),
+            message: "Module teesim uses ~150 MB RSS".to_string(),
+        });
+        rep.conflicts.push(Conflict {
+            id: "ignored".to_string(),
+            kind: "something_else".to_string(),
+            ..Default::default()
+        });
+
+        let a = recommend_from(&rep);
+        let b = recommend_from(&rep);
+        assert_eq!(serde_json::to_string(&a).unwrap(), serde_json::to_string(&b).unwrap());
+        assert_eq!(a.len(), 3);
+        let ids: Vec<&str> = a.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, vec!["duplicate-attestation", "overlap-cpu_freq-encore", "rss-teesim"]);
+        assert_eq!(a[0].title, "Duplicate attestation modules");
+        assert_eq!(a[0].severity, "warning");
+        assert_eq!(a[0].action, "advisory");
+        assert_eq!(a[1].title, "Tuning domain overlap");
+        assert_eq!(a[1].action, "yield");
+        assert!(a[1].detail.contains("yields"));
+        assert_eq!(a[2].title, "High memory overhead");
+        assert_eq!(a[2].severity, "info");
     }
 }

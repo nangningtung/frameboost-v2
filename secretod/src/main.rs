@@ -498,6 +498,16 @@ fn handle_client(
         serde_json::to_string(&crate::harmony::plan()).unwrap_or_default()
     } else if req == "harmony_apply" {
         serde_json::to_string(&crate::harmony::apply_summary()).unwrap_or_default()
+    } else if req == "harmony_sync_status" {
+        format!(
+            r#"{{"status":"ok","adapters":{}}}"#,
+            serde_json::to_string(&crate::harmony::sync_status()).unwrap_or_default()
+        )
+    } else if req == "harmony_recommend" {
+        format!(
+            r#"{{"status":"ok","recommendations":{}}}"#,
+            serde_json::to_string(&crate::harmony::recommend()).unwrap_or_default()
+        )
     } else if req == "list_games" {
         let list = detector.read().unwrap().list_all_games();
         serde_json::to_string(&list).unwrap_or_default()

@@ -239,6 +239,8 @@
           loadProbe();
           loadHarmony(false);
           loadHarmonyMode();
+          loadHarmonySync();
+          loadHarmonyRecommendations();
         }
       }
     });
@@ -982,6 +984,159 @@
   });
   document.getElementById("btn-harmony-apply")?.addEventListener("click", () => {
     applyHarmonyPlan();
+  });
+
+  // Module Harmony Phase 3: read-only sync status + recommendations.
+  let harmonySyncBusy = false;
+  let harmonySyncSeq = 0;
+  let harmonyRecBusy = false;
+  let harmonyRecSeq = 0;
+
+  function harmonyAdapterStateClass(state) {
+    switch (String(state || "").toLowerCase()) {
+      case "active": return "active";
+      case "ready": return "info";
+      case "unsupported": return "warn";
+      case "error": return "danger";
+      default: return "";
+    }
+  }
+
+  function harmonyActionLabel(action) {
+    const s = String(action == null ? "" : action).trim();
+    if (!s) return "";
+    return s.charAt(0).toUpperCase() + s.slice(1);
+  }
+
+  async function loadHarmonySync() {
+    if (harmonySyncBusy) return;
+    harmonySyncBusy = true;
+    const seq = ++harmonySyncSeq;
+    const el = document.getElementById("harmony-sync-status");
+    let raw = null;
+    try {
+      raw = await sendSocketCmd("harmony_sync_status");
+    } catch (e) {
+      raw = null;
+    }
+    if (seq !== harmonySyncSeq) {
+      harmonySyncBusy = false;
+      return;
+    }
+    if (!el) {
+      harmonySyncBusy = false;
+      return;
+    }
+    const data = parseHarmonyJson(raw);
+    if (!data || String(data.status).toLowerCase() !== "ok" || !Array.isArray(data.adapters)) {
+      el.innerHTML = '<div class="report-empty">Sync status unavailable.</div>';
+      harmonySyncBusy = false;
+      return;
+    }
+    const adapters = data.adapters.filter((a) => a && typeof a === "object");
+    let body;
+    if (!adapters.length) {
+      body = '<div class="report-empty">No preset adapters reported.</div>';
+    } else {
+      body = adapters
+        .map((a) => {
+          const name = a.name != null ? String(a.name) : "unknown";
+          const state = String(a.state || "unknown").toLowerCase();
+          const stateBadge = `<span class="badge ${harmonyAdapterStateClass(state)} harmony-badge">${escapeHtml(state)}</span>`;
+          const writableBadge = a.writable === true
+            ? '<span class="badge active harmony-badge">writable</span>'
+            : '<span class="badge harmony-badge">read-only</span>';
+          const age = formatHarmonyAge(a.last_sync);
+          const syncLabel = age ? `<span class="harmony-adapter-sync">synced ${escapeHtml(age)}</span>` : "";
+          const detail = a.detail && String(a.detail).trim()
+            ? `<div class="harmony-detail">${escapeHtml(a.detail)}</div>`
+            : "";
+          return `<div class="harmony-adapter">
+            <div class="harmony-row-head">
+              <span class="harmony-adapter-name">${escapeHtml(name)}</span>
+              ${stateBadge}${writableBadge}${syncLabel}
+            </div>
+            ${detail}
+          </div>`;
+        })
+        .join("");
+    }
+    let preset = "";
+    if (data.global_preset != null && String(data.global_preset).trim()) {
+      preset = `<div class="harmony-plan-note">Preset: ${escapeHtml(data.global_preset)}</div>`;
+    }
+    el.innerHTML = body + preset;
+    harmonySyncBusy = false;
+  }
+
+  async function loadHarmonyRecommendations() {
+    if (harmonyRecBusy) return;
+    harmonyRecBusy = true;
+    const seq = ++harmonyRecSeq;
+    const el = document.getElementById("harmony-recommendations");
+    let raw = null;
+    try {
+      raw = await sendSocketCmd("harmony_recommend");
+    } catch (e) {
+      raw = null;
+    }
+    if (seq !== harmonyRecSeq) {
+      harmonyRecBusy = false;
+      return;
+    }
+    if (!el) {
+      harmonyRecBusy = false;
+      return;
+    }
+    const data = parseHarmonyJson(raw);
+    if (!data || String(data.status).toLowerCase() !== "ok" || !Array.isArray(data.recommendations)) {
+      el.innerHTML = '<div class="report-empty">Recommendations unavailable.</div>';
+      harmonyRecBusy = false;
+      return;
+    }
+    const recs = data.recommendations.filter((r) => r && typeof r === "object");
+    if (!recs.length) {
+      el.innerHTML = '<div class="report-empty">No recommendations.</div>';
+      harmonyRecBusy = false;
+      return;
+    }
+    el.innerHTML = recs
+      .map((r) => {
+        const severity = String(r.severity || "info").toLowerCase();
+        const sevCls = harmonySeverityClass(severity);
+        const title = r.title != null && String(r.title).trim() ? String(r.title) : "Recommendation";
+        const action = r.action && String(r.action).trim()
+          ? `<span class="harmony-action">${escapeHtml(harmonyActionLabel(r.action))}</span>`
+          : "";
+        const mods = Array.isArray(r.modules) ? r.modules.filter((m) => m != null).map(String) : [];
+        const modsHtml = mods.length
+          ? `<span class="harmony-conflict-mods">${escapeHtml(mods.join(" + "))}</span>`
+          : "";
+        const detail = r.detail && String(r.detail).trim()
+          ? `<div class="harmony-detail">${escapeHtml(r.detail)}</div>`
+          : "";
+        return `<div class="harmony-recommendation">
+          <div class="harmony-row-head">
+            <span class="badge ${sevCls} harmony-badge">${escapeHtml(severity)}</span>
+            <strong class="harmony-rec-title">${escapeHtml(title)}</strong>
+            ${action}
+            ${modsHtml}
+          </div>
+          ${detail}
+        </div>`;
+      })
+      .join("");
+    harmonyRecBusy = false;
+  }
+
+  document.getElementById("btn-harmony-refresh-sync")?.addEventListener("click", () => {
+    loadHarmonySync();
+    loadHarmonyRecommendations();
+    loadHarmony(false);
+    loadHarmonyMode();
+  });
+  document.getElementById("btn-harmony-show-plan")?.addEventListener("click", () => {
+    previewHarmonyPlan();
   });
 
   function reportWhen(epochSeconds) {
@@ -3253,6 +3408,8 @@
   refreshGosStatus();
   loadHarmony(false);
   loadHarmonyMode();
+  loadHarmonySync();
+  loadHarmonyRecommendations();
 
   // Floating HUD Controller
   function updateHudToggleState() {

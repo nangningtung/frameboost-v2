@@ -3220,9 +3220,64 @@ button:disabled,
   font-size: 10px;
 }
 
+/* Phase 3: sync status + recommendations (read-only) */
+.harmony-sync-actions {
+  display: flex;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.harmony-sync-actions > .hud-btn {
+  flex: 1 1 130px;
+}
+
+.harmony-sync-status,
+.harmony-recommendations {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.harmony-adapter,
+.harmony-recommendation {
+  background: var(--bg-raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  min-width: 0;
+}
+
+.harmony-adapter-name {
+  flex: 1 1 110px;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.harmony-adapter-sync {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.harmony-rec-title {
+  flex: 1 1 140px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 340px) {
   .harmony-card,
-  .harmony-row {
+  .harmony-row,
+  .harmony-adapter,
+  .harmony-recommendation {
     padding: 8px 10px;
   }
 

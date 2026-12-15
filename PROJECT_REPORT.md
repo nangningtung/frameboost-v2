@@ -1786,3 +1786,35 @@ harmony_apply masih bersifat laporan (report-only): tulis knob nyata
 dilakukan jalur apply_profile existing yang sudah digate policy.
 Drift guard bersifat advisory (jurnal + event), belum auto-restore atau
 auto-yield permanen. Sinkronisasi preset Encore/AstralOpt masuk Phase 3.
+---
+
+## 24. Module Harmony Phase 3 (2026-12-16, sync adapters & rekomendasi)
+
+### 24.1 Perubahan
+
+- secretod/src/harmony.rs: struct SyncAdapter, Recommendation;
+  API sync_status() dan ecommend(); adapter read-only untuk encore
+  (belum terpasang), powercfg (Scene/uperf contract), AstralOpt
+  (sched_rt, tanpa overlap), dan modul tuner lain yang overlap.
+  3 unit test baru (total 22 test di harmony.rs).
+- secretod/src/main.rs: IPC harmony_sync_status dan harmony_recommend.
+- WebUI: area "Sync & recommendations" di panel Module Harmony dengan
+  tombol Refresh sync dan Preset plan; disinkron ke hud-app/assets/webroot.
+
+### 24.2 Verifikasi
+
+- Unit test Rust di HP: **70/70 PASS** (67 Phase 1+2 + 3 Phase 3).
+- smoke-test.ps1: PASS.
+- IPC live:
+  - harmony_sync_status -> encore: not_installed, powercfg: ready,
+    adapter AstralOpt/overlap tampil sesuai modul aktif, semua writable=false.
+  - harmony_recommend -> rekomendasi dari 5 conflict Phase 1
+    (duplicate attestation/zygisk/touch, overhead RSS), deterministik.
+  - harmony_get_mode tetap coexist; harmony_plan tidak berubah.
+
+### 24.3 Batas
+
+Adapter Phase 3 bersifat read-only (writable=false); belum ada penulisan
+config Encore/AstralOpt. Rekomendasi bersifat advisory, tidak otomatis
+menonaktifkan/meng-uninstall modul. harmony_apply tetap report-only dan
+game-foreground test masih SKIP karena tidak ada game dibuka saat verifikasi.
