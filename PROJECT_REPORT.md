@@ -1818,3 +1818,30 @@ Adapter Phase 3 bersifat read-only (writable=false); belum ada penulisan
 config Encore/AstralOpt. Rekomendasi bersifat advisory, tidak otomatis
 menonaktifkan/meng-uninstall modul. harmony_apply tetap report-only dan
 game-foreground test masih SKIP karena tidak ada game dibuka saat verifikasi.
+---
+
+## 25. Uji sesi game nyata Module Harmony (2026-12-16)
+
+### 25.1 Skenario & hasil
+
+- **coexist**: MLBB dibuka, 32 snapshot saat sesi. Log: Idle -> Game 06:19:25,
+  Game -> Warn 06:19:30 (forecast 90.7 C), FPS-aware floor 385 -> 455 MHz.
+  gpu_min naik ke 455000, preset BALANCED aktif. Tidak ada harmony: YIELD
+  karena tidak ada modul lain yang mengklaim cpu_freq/gpu_freq (Encore
+  belum terpasang), jadi policy_allows = true.
+- **read_only**: mode diubah sebelum MLBB dibuka, 8 snapshot saat sesi.
+  gpu.governor=Interactive, gpu_min=260000 (stok) tetap tidak diubah;
+  is_game=true berarti deteksi jalan. Log: dua baris
+  harmony: YIELD, skipping profile apply (domain owned by another module or read_only).
+- Setelah sesi, mode dikembalikan coexist; snapshot IDLE dengan gpu_min=260000,
+  governor Interactive — restore stok berhasil.
+
+### 25.2 Kesimpulan
+
+Gating Phase 2 terbukti pada sesi nyata: coexist menerapkan preset,
+ead_only menahan semua tulisan knob tuning sementara deteksi game, thermal,
+sesi, dan restore tetap berjalan. Bukti: dump/20-harmony-game-session/
+(coexist-session.txt, eadonly-session.txt, secretod.log).
+
+Catatan operasional: journal drift sempat penuh (500 baris) karena tick saat
+sesi pertama; sudah dikosongkan setelah uji. Tidak ada perubahan kode.
