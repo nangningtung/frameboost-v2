@@ -237,6 +237,7 @@
         }
         if (tab.dataset.tab === "tab-system") {
           loadProbe();
+          loadHarmony(false);
         }
       }
     });
@@ -461,6 +462,313 @@
       console.error("probe parse:", e);
     }
   }
+
+  // Module Harmony: read-only report of installed root modules and conflicts.
+  let harmonyBusy = false;
+  let harmonySeq = 0;
+
+  function escapeHtml(value) {
+    return String(value == null ? "" : value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function parseHarmonyPayload(raw) {
+    if (!raw) return null;
+    if (typeof raw === "object") return raw;
+    if (typeof raw !== "string") return null;
+    const text = raw.trim();
+    if (!text) return null;
+    try {
+      const parsed = JSON.parse(text);
+      if (!parsed || typeof parsed !== "object") return null;
+      const hasReportFields =
+        "modules" in parsed || "health" in parsed || "ownership" in parsed || "conflicts" in parsed;
+      if (!hasReportFields && parsed.report && typeof parsed.report === "object") {
+        return parsed.report;
+      }
+      if (!hasReportFields && parsed.data && typeof parsed.data === "object") {
+        return parsed.data;
+      }
+      return parsed;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function formatHarmonyAge(epochSeconds) {
+    const ts = Number(epochSeconds);
+    if (!isFinite(ts) || ts <= 0) return "";
+    const diff = Math.max(0, Math.floor(Date.now() / 1000 - ts));
+    if (diff < 60) return `${diff}s ago`;
+    if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+    if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+    return `${Math.floor(diff / 86400)}d ago`;
+  }
+
+  function harmonyRssLabel(rssKb) {
+    const kb = Number(rssKb);
+    if (!isFinite(kb) || kb < 0) return "";
+    if (kb >= 1024) return `${(kb / 1024).toFixed(1)} MB`;
+    return `${Math.round(kb)} KB`;
+  }
+
+  function harmonyStateClass(state) {
+    switch (String(state || "").toLowerCase()) {
+      case "healthy":
+        return "active";
+      case "degraded":
+        return "warn";
+      case "error":
+        return "danger";
+      case "stopped":
+        return "warn";
+      default:
+        return "";
+    }
+  }
+
+  function harmonyPolicyClass(policy) {
+    switch (String(policy || "").toLowerCase()) {
+      case "own":
+        return "active";
+      case "shared":
+        return "info";
+      case "yield":
+        return "warn";
+      default:
+        return "";
+    }
+  }
+
+  function harmonySeverityClass(severity) {
+    switch (String(severity || "").toLowerCase()) {
+      case "error":
+        return "danger";
+      case "warning":
+        return "warn";
+      case "info":
+        return "info";
+      default:
+        return "";
+    }
+  }
+
+  function renderHarmony(report) {
+    const summaryEl = document.getElementById("harmony-summary");
+    const modulesEl = document.getElementById("harmony-modules");
+    const ownershipEl = document.getElementById("harmony-ownership");
+    const conflictsEl = document.getElementById("harmony-conflicts");
+    if (!modulesEl || !ownershipEl || !conflictsEl) return;
+
+    const modules = Array.isArray(report.modules) ? report.modules.filter((m) => m && typeof m === "object") : [];
+    const healthList = Array.isArray(report.health) ? report.health.filter((h) => h && typeof h === "object") : [];
+    const ownership = Array.isArray(report.ownership) ? report.ownership.filter((o) => o && typeof o === "object") : [];
+    const conflicts = Array.isArray(report.conflicts) ? report.conflicts.filter((c) => c && typeof c === "object") : [];
+
+    const healthById = {};
+    healthList.forEach((h) => {
+      if (h.id != null) healthById[String(h.id)] = h;
+    });
+
+    const policyByDomain = {};
+    ownership.forEach((o) => {
+      if (o.domain != null) policyByDomain[String(o.domain)] = o.secreto_policy || "unknown";
+    });
+
+    const rawSummary = report.health_summary && typeof report.health_summary === "object" ? report.health_summary : {};
+    const countFor = (key) => {
+      const n = Number(rawSummary[key]);
+      if (isFinite(n)) return n;
+      return healthList.filter((h) => String(h.state || "unknown").toLowerCase() === key).length;
+    };
+    const counts = {
+      healthy: countFor("healthy"),
+      degraded: countFor("degraded"),
+      stopped: countFor("stopped"),
+      error: countFor("error"),
+    };
+
+    if (summaryEl) {
+      const mode = String(report.mode || "unknown").toUpperCase();
+      const age = formatHarmonyAge(report.scanned_at);
+      const parts = [
+        `<span class="harmony-mode">${escapeHtml(mode)}</span>`,
+        `<span class="harmony-count ok">${counts.healthy} healthy</span>`,
+        `<span class="harmony-count warn">${counts.degraded} degraded</span>`,
+        `<span class="harmony-count muted">${counts.stopped} stopped</span>`,
+        `<span class="harmony-count bad">${counts.error} error</span>`,
+      ];
+      if (age) parts.push(`<span class="harmony-age">scanned ${escapeHtml(age)}</span>`);
+      summaryEl.innerHTML = parts.join('<span class="harmony-sep">·</span>');
+    }
+
+    if (!modules.length) {
+      modulesEl.innerHTML = '<div class="report-empty">No modules reported.</div>';
+    } else {
+      modulesEl.innerHTML = modules
+        .map((m) => {
+          const id = m.id != null ? String(m.id) : "";
+          const name = m.name || id || "unknown";
+          const h = healthById[id] || {};
+          const state = String(h.state || "unknown").toLowerCase();
+          const stateCls = harmonyStateClass(state);
+          const knownBadge = m.known === true
+            ? '<span class="badge active harmony-badge">known</span>'
+            : '<span class="badge harmony-badge">unknown</span>';
+          let enabledBadge;
+          if (m.remove_pending === true) {
+            enabledBadge = '<span class="badge danger harmony-badge">remove pending</span>';
+          } else if (m.enabled === true) {
+            enabledBadge = '<span class="badge active harmony-badge">enabled</span>';
+          } else if (m.enabled === false) {
+            enabledBadge = '<span class="badge warn harmony-badge">disabled</span>';
+          } else {
+            enabledBadge = '<span class="badge harmony-badge">state unknown</span>';
+          }
+          const stateBadge = `<span class="badge ${stateCls} harmony-badge">${escapeHtml(state)}</span>`;
+
+          const metaParts = [];
+          const pid = h.pid != null ? h.pid : (Array.isArray(m.pids) && m.pids.length ? m.pids[0] : null);
+          if (pid != null) metaParts.push(`PID ${escapeHtml(pid)}`);
+          const rssLabel = harmonyRssLabel(h.rss_kb != null ? h.rss_kb : m.rss_kb);
+          if (rssLabel) metaParts.push(`RSS ${escapeHtml(rssLabel)}`);
+          const cpu = Number(h.cpu_pct);
+          if (h.cpu_pct != null && isFinite(cpu)) metaParts.push(`CPU ${escapeHtml(cpu.toFixed(1))}%`);
+          const metaHtml = metaParts.length
+            ? `<div class="harmony-meta">${metaParts.join('<span class="harmony-sep">·</span>')}</div>`
+            : "";
+
+          const domains = Array.isArray(m.domains)
+            ? m.domains.filter((d) => d != null && d !== "")
+            : [];
+          const chipsHtml = domains.length
+            ? `<div class="harmony-chips">${domains
+                .map((d) => {
+                  const domain = String(d);
+                  const policy = policyByDomain[domain];
+                  const policyHtml = policy
+                    ? `<span class="harmony-chip-policy ${harmonyPolicyClass(policy)}">${escapeHtml(policy)}</span>`
+                    : "";
+                  return `<span class="harmony-chip">${escapeHtml(domain)}${policyHtml}</span>`;
+                })
+                .join("")}</div>`
+            : "";
+
+          const detail = typeof h.detail === "string" && h.detail.trim()
+            ? `<div class="harmony-detail">${escapeHtml(h.detail)}</div>`
+            : "";
+
+          const version = m.version ? String(m.version) : "";
+          const versionHtml = version
+            ? `<div class="harmony-version">${escapeHtml(version)}</div>`
+            : "";
+
+          return `<div class="harmony-card">
+            <div class="harmony-card-head">
+              <div class="harmony-card-title">
+                <strong class="harmony-name">${escapeHtml(name)}</strong>
+                ${versionHtml}
+              </div>
+              <div class="harmony-badges">${knownBadge}${enabledBadge}${stateBadge}</div>
+            </div>
+            ${metaHtml}
+            ${chipsHtml}
+            ${detail}
+          </div>`;
+        })
+        .join("");
+    }
+
+    if (!ownership.length) {
+      ownershipEl.innerHTML = '<div class="report-empty">No ownership data reported.</div>';
+    } else {
+      ownershipEl.innerHTML = ownership
+        .map((o) => {
+          const domain = o.domain != null ? String(o.domain) : "--";
+          const owner = o.owner != null && o.owner !== "" ? String(o.owner) : "unowned";
+          const policy = String(o.secreto_policy || "unknown").toLowerCase();
+          const reason = o.reason ? `<div class="harmony-reason">${escapeHtml(o.reason)}</div>` : "";
+          return `<div class="harmony-row">
+            <div class="harmony-row-head">
+              <span class="harmony-domain">${escapeHtml(domain)}</span>
+              <span class="harmony-owner">${escapeHtml(owner)}</span>
+              <span class="harmony-chip-policy ${harmonyPolicyClass(policy)}">${escapeHtml(policy)}</span>
+            </div>
+            ${reason}
+          </div>`;
+        })
+        .join("");
+    }
+
+    if (!conflicts.length) {
+      conflictsEl.innerHTML = '<div class="report-empty">No conflicts detected.</div>';
+    } else {
+      conflictsEl.innerHTML = conflicts
+        .map((c) => {
+          const severity = String(c.severity || "info").toLowerCase();
+          const sevCls = harmonySeverityClass(severity);
+          const mods = Array.isArray(c.modules) ? c.modules.filter((x) => x != null).map(String) : [];
+          const modsHtml = mods.length
+            ? `<span class="harmony-conflict-mods">${escapeHtml(mods.join(" + "))}</span>`
+            : "";
+          const action = c.action ? `<span class="harmony-action">${escapeHtml(c.action)}</span>` : "";
+          const message = c.message ? `<div class="harmony-message">${escapeHtml(c.message)}</div>` : "";
+          return `<div class="harmony-row harmony-conflict">
+            <div class="harmony-row-head">
+              <span class="badge ${sevCls} harmony-badge">${escapeHtml(severity)}</span>
+              ${modsHtml}
+              ${action}
+            </div>
+            ${message}
+          </div>`;
+        })
+        .join("");
+    }
+  }
+
+  async function loadHarmony(force) {
+    if (harmonyBusy && !force) return;
+    harmonyBusy = true;
+    const seq = ++harmonySeq;
+    const summaryEl = document.getElementById("harmony-summary");
+    const btn = document.getElementById("btn-harmony-scan");
+    if (force) {
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "Scanning...";
+      }
+      if (summaryEl) summaryEl.textContent = "Status: scanning installed modules...";
+      showToast("Scanning installed modules...");
+    }
+    let raw = null;
+    try {
+      raw = await sendSocketCmd(force ? "modules_scan" : "modules_get");
+    } catch (e) {
+      raw = null;
+    }
+    if (seq !== harmonySeq) return;
+    const report = parseHarmonyPayload(raw);
+    if (report) {
+      renderHarmony(report);
+      if (force) showToast("Module scan complete");
+    } else if (summaryEl) {
+      summaryEl.textContent = "Status: module report unavailable.";
+      if (force) showToast("Module scan unavailable");
+    }
+    if (force && btn) {
+      btn.disabled = false;
+      btn.textContent = "Scan";
+    }
+    harmonyBusy = false;
+  }
+
+  document.getElementById("btn-harmony-scan")?.addEventListener("click", () => {
+    loadHarmony(true);
+  });
 
   function reportWhen(epochSeconds) {
     const d = new Date((epochSeconds || 0) * 1000);
@@ -2729,6 +3037,7 @@
     refreshGosStatus();
   });
   refreshGosStatus();
+  loadHarmony(false);
 
   // Floating HUD Controller
   function updateHudToggleState() {

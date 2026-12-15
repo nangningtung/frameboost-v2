@@ -1701,3 +1701,50 @@ konsolidasi yang disimpan: `/data/adb/secreto_space-backup-20261204-152547.tar.g
 
 Rilis ini di-commit sebagai `08c3f34` (`fix(export): compact export JSON for
 the line-based IPC`) dan di-push ke `origin/feat/manager-game-space`.
+
+---
+
+## 22. Module Harmony Phase 1 (2026-12-16, inventory modul & conflict guard read-only)
+
+### 22.1 Artefak & perubahan
+
+- `secretod/src/harmony.rs` (baru): inventory `/data/adb/modules/*`, parser
+  `module.prop`, deteksi flag `disable`/`remove`, pemetaan proses dari
+  `/proc`, RSS, CPU persen, log error, registry domain & kepemilikan,
+  deteksi konflik, cache 10 detik, dan 7 unit test.
+- `secretod/src/main.rs`: field `harmony` di `Snapshot`; IPC `modules_get`
+  (cached) dan `modules_scan` (paksa scan).
+- WebUI: panel **Module Harmony** di tab System (3 file di `module-src/webroot`,
+  disinkron ke `hud-app/assets/webroot`). Tombol Scan memanggil
+  `modules_scan`; daftar modul, ownership, dan conflict dirender read-only.
+- `secretod/.cargo/config.toml`: path linker NDK diperbarui ke
+  `30.0.16248370` yang terpasang di mesin ini.
+
+### 22.2 Hasil verifikasi device
+
+- Perangkat `RR8M50C0W8T` (`a50`, Android 16); modul `secreto_space` v0.1.7
+  di-install lewat `ksud module install` dan reboot, lalu
+  `deploy-device.ps1` memperbarui daemon/APK/webroot.
+- Unit test Rust lintas-compile ke `aarch64-linux-android`, dijalankan di HP:
+  **56/56 PASS**.
+- `smoke-test.ps1`: **PASS** (module 0.1.7/1007, APK 1007, webroot 3/3,
+  APK + daemon match, snapshot IDLE, DND match, 0 keepalive error).
+- `modules_scan` live: 12 modul terdeteksi; `healthy=12`, `degraded=0`,
+  `stopped=0`, `error=0`; mode `coexist`; 5 konflik:
+  `duplicate_role` integrity-box+teesim,
+  `duplicate_role` hma_oss_zygisk+rezygisk+zygisk_vector,
+  `duplicate_role` rawtouchinput+touchheal_a50, dan dua `resource_overhead`
+  (teesim ~140 MB, Vector ~149 MB RSS).
+- Ownership: `cpu_freq`, `gpu_freq`, `thermal`, `net`, `vm`, `render_scale`,
+  `dnd_brightness`, `app_sleep` = `own` milik Secreto Space (belum ada
+  Encore/peer tuner aktif); `sched_rt` = `yield` milik AstralOpt; domain
+  touch/attestation/zygisk_hook/mount/framework_patch = `yield` milik
+  modul terkait.
+- Chimera `binder:<pid>_N` tidak lagi tampil sebagai nama proses;
+  label diambil dari `cmdline` binary (`AstralOpt`, `secretod`, dll).
+
+### 22.3 Batas
+
+Phase 1 sengaja read-only: tidak ada penulisan sysfs/settings/config
+modul lain. Arbitrase `YIELD` dan drift guard masuk Phase 2. Desain lengkap:
+`docs/MODULE-HARMONY.md`.

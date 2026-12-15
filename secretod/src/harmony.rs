@@ -1,0 +1,1044 @@
+//! Module Harmony (Phase 1): read-only inventory, health, ownership, and
+//! conflict detection for the root modules installed under /data/adb/modules.
+//!
+//! Nothing in this module writes to sysfs, settings, or another module's
+//! config. Phase 1 only reports what is installed, what is running, which
+//! domains overlap, and where Secreto Space should yield.
+
+use serde::Serialize;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+const MODULES_DIR: &str = "/data/adb/modules";
+const PROC_DIR: &str = "/proc";
+const CONFIG_ROOT: &str = "/data/adb/.config";
+const HARMONY_MODE_FILE: &str = "/data/adb/secreto_space/harmony.json";
+const RSS_OVERHEAD_KB: u64 = 100 * 1024;
+pub const CACHE_TTL: Duration = Duration::from_secs(10);
+
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct ModuleInfo {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub version_code: String,
+    pub author: String,
+    pub role: String,
+    pub known: bool,
+    pub enabled: bool,
+    pub remove_pending: bool,
+    pub path: String,
+    pub has_service: bool,
+    pub processes: Vec<String>,
+    pub pids: Vec<i32>,
+    pub rss_kb: u64,
+    pub config_dir: String,
+    pub domains: Vec<String>,
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct ModuleHealth {
+    pub id: String,
+    pub state: String,
+    pub process_alive: bool,
+    pub pid: i32,
+    pub rss_kb: u64,
+    pub cpu_pct: f64,
+    pub log_errors_24h: u32,
+    pub log_last_write_age_s: u64,
+    pub flags: Vec<String>,
+    pub detail: String,
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct Ownership {
+    pub domain: String,
+    pub owner: String,
+    pub secreto_policy: String,
+    pub reason: String,
+    pub knobs: Vec<String>,
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct Conflict {
+    pub id: String,
+    pub severity: String,
+    pub kind: String,
+    pub modules: Vec<String>,
+    pub domain: String,
+    pub action: String,
+    pub message: String,
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct HealthSummary {
+    pub healthy: u32,
+    pub degraded: u32,
+    pub stopped: u32,
+    pub error: u32,
+    pub unknown: u32,
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct HarmonyReport {
+    pub mode: String,
+    pub scanned_at: u64,
+    pub modules: Vec<ModuleInfo>,
+    pub health: Vec<ModuleHealth>,
+    pub ownership: Vec<Ownership>,
+    pub conflicts: Vec<Conflict>,
+    pub health_summary: HealthSummary,
+    pub pending_actions: Vec<String>,
+}
+
+#[derive(Clone, Copy)]
+struct RegistryEntry {
+    id: &'static str,
+    role: &'static str,
+    domains: &'static [&'static str],
+    process_patterns: &'static [&'static str],
+    expects_process: bool,
+}
+
+const REGISTRY: &[RegistryEntry] = &[
+    RegistryEntry {
+        id: "encore",
+        role: "performance tuner",
+        domains: &["cpu_freq", "cpu_gov", "gpu_freq", "gpu_gov", "thermal"],
+        process_patterns: &["encore", "encored"],
+        expects_process: false,
+    },
+    RegistryEntry {
+        id: "AstralOpt",
+        role: "scheduler tuner",
+        domains: &["sched_rt"],
+        process_patterns: &["AstralOpt"],
+        expects_process: true,
+    },
+    RegistryEntry {
+        id: "touchheal_a50",
+        role: "touch heal watchdog",
+        domains: &["touch"],
+        process_patterns: &["touchheal_a50"],
+        expects_process: true,
+    },
+    RegistryEntry {
+        id: "rawtouchinput",
+        role: "touch input filter",
+        domains: &["touch"],
+        process_patterns: &["rawtouchinput"],
+        expects_process: false,
+    },
+    RegistryEntry {
+        id: "integrity-box",
+        role: "Play Integrity / key attestation",
+        domains: &["attestation"],
+        process_patterns: &["integrity-box", "integrity_box"],
+        expects_process: true,
+    },
+    RegistryEntry {
+        id: "teesim",
+        role: "TEE key attestation simulator",
+        domains: &["attestation"],
+        process_patterns: &["teesim"],
+        expects_process: true,
+    },
+    RegistryEntry {
+        id: "rezygisk",
+        role: "Zygisk implementation",
+        domains: &["zygisk_hook"],
+        process_patterns: &["zygisk-ptrace64", "meow-wheel", "zygiskd64", "zygiskd32"],
+        expects_process: true,
+    },
+    RegistryEntry {
+        id: "zygisk_vector",
+        role: "Xposed-compatible hook framework",
+        domains: &["zygisk_hook"],
+        process_patterns: &["vectord", "zygisk_vector"],
+        expects_process: true,
+    },
+    RegistryEntry {
+        id: "hma_oss_zygisk",
+        role: "HMA Zygisk module",
+        domains: &["zygisk_hook"],
+        process_patterns: &["hma_oss_zygisk", "hmaoss"],
+        expects_process: false,
+    },
+    RegistryEntry {
+        id: "hybrid_mount",
+        role: "overlay/mount backend",
+        domains: &["mount"],
+        process_patterns: &["hybrid-mount", "hybrid_mount"],
+        expects_process: false,
+    },
+    RegistryEntry {
+        id: "busybox-ndk",
+        role: "shell utilities",
+        domains: &[],
+        process_patterns: &["busybox-ndk"],
+        expects_process: false,
+    },
+    RegistryEntry {
+        id: "flagsecurepatcher",
+        role: "framework screenshot patch",
+        domains: &["framework_patch"],
+        process_patterns: &["flagsecurepatcher"],
+        expects_process: false,
+    },
+    RegistryEntry {
+        id: "secreto_space",
+        role: "game space / tuning",
+        domains: &[
+            "cpu_freq",
+            "gpu_freq",
+            "thermal",
+            "net",
+            "vm",
+            "render_scale",
+            "dnd_brightness",
+            "app_sleep",
+        ],
+        process_patterns: &["secretod"],
+        expects_process: true,
+    },
+];
+
+/// Domains Secreto Space itself may write in later phases.
+const SECRETO_DOMAINS: &[&str] = &[
+    "cpu_freq",
+    "gpu_freq",
+    "thermal",
+    "net",
+    "vm",
+    "render_scale",
+    "dnd_brightness",
+    "app_sleep",
+];
+
+const DOMAIN_ORDER: &[&str] = &[
+    "cpu_freq",
+    "cpu_gov",
+    "gpu_freq",
+    "gpu_gov",
+    "thermal",
+    "sched_rt",
+    "net",
+    "vm",
+    "touch",
+    "attestation",
+    "zygisk_hook",
+    "mount",
+    "render_scale",
+    "dnd_brightness",
+    "app_sleep",
+    "framework_patch",
+];
+
+fn domain_knobs(domain: &str) -> Vec<String> {
+    let knobs: &[&str] = match domain {
+        "cpu_freq" => &[
+            "cpu0/scaling_min_freq",
+            "cpu4/scaling_min_freq",
+            "cpu4/scaling_max_freq",
+        ],
+        "cpu_gov" => &["cpu0/scaling_governor", "cpu4/scaling_governor"],
+        "gpu_freq" => &["gpu_min_clock", "gpu_max_clock"],
+        "gpu_gov" => &["gpu_governor"],
+        "thermal" => &["thermal_guard", "thermal_hysteresis"],
+        "sched_rt" => &["cpuset", "affinity", "sched_rt", "uclamp", "walt", "fpsgo"],
+        "net" => &["tcp_congestion_control", "qdisc"],
+        "vm" => &["swappiness", "vfs_cache_pressure"],
+        "touch" => &["idc", "touch_filtering", "touch_ic_heal"],
+        "attestation" => &["key_attestation", "play_integrity"],
+        "zygisk_hook" => &["zygisk", "xposed_hook"],
+        "mount" => &["overlay_mount"],
+        "render_scale" => &["wm_size"],
+        "dnd_brightness" => &["heads_up_notifications", "brightness_mode"],
+        "app_sleep" => &["appops_run_in_background", "force_stop"],
+        "framework_patch" => &["services.jar"],
+        _ => &[],
+    };
+    knobs.iter().map(|s| s.to_string()).collect()
+}
+
+fn registry_for(id: &str) -> Option<&'static RegistryEntry> {
+    REGISTRY.iter().find(|e| e.id == id)
+}
+
+fn now_epoch() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn parse_module_prop(text: &str) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    for raw in text.lines() {
+        let line = raw.trim().trim_start_matches('\u{feff}');
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some((k, v)) = line.split_once('=') {
+            map.insert(k.trim().to_string(), v.trim().to_string());
+        }
+    }
+    map
+}
+
+fn read_trim(path: &Path) -> String {
+    fs::read_to_string(path)
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
+}
+
+#[derive(Debug, Default, Clone)]
+struct ProcEntry {
+    pid: i32,
+    comm: String,
+    cmdline: String,
+    rss_kb: u64,
+    ticks: u64,
+}
+
+fn read_proc_entry(proc_root: &Path, pid: i32) -> Option<ProcEntry> {
+    let dir = proc_root.join(pid.to_string());
+    let comm = read_trim(&dir.join("comm"));
+    let raw_cmd = fs::read(dir.join("cmdline")).unwrap_or_default();
+    let cmdline = String::from_utf8_lossy(&raw_cmd)
+        .replace('\0', " ")
+        .trim()
+        .to_string();
+    if comm.is_empty() && cmdline.is_empty() {
+        return None;
+    }
+    // Android service processes often rename the kernel comm to a binder
+    // thread (e.g. "binder:7506_2") while cmdline still names the real binary.
+    // Prefer the cmdline program token for readable module process lists.
+    let label = if cmdline.is_empty() {
+        comm.clone()
+    } else {
+        cmdline
+            .split_whitespace()
+            .next()
+            .unwrap_or(&comm)
+            .rsplit('/')
+            .next()
+            .unwrap_or(&comm)
+            .trim_start_matches('@')
+            .to_string()
+    };
+    let label = if label.is_empty() { comm.clone() } else { label };
+    let status = fs::read_to_string(dir.join("status")).unwrap_or_default();
+    let mut rss_kb = 0u64;
+    for line in status.lines() {
+        if let Some(rest) = line.strip_prefix("VmRSS:") {
+            rss_kb = rest
+                .split_whitespace()
+                .next()
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(0);
+            break;
+        }
+    }
+    let stat = fs::read_to_string(dir.join("stat")).unwrap_or_default();
+    // Field 2 is (comm) which may contain spaces; split after the last ')'.
+    let ticks = if let Some(pos) = stat.rfind(')') {
+        let rest: Vec<&str> = stat[pos + 1..].split_whitespace().collect();
+        // rest[0] is field 3 (state); utime is field 14 -> index 11, stime 15 -> 12
+        let utime = rest.get(11).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+        let stime = rest.get(12).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+        utime + stime
+    } else {
+        0
+    };
+    Some(ProcEntry {
+        pid,
+        comm: label,
+        cmdline,
+        rss_kb,
+        ticks,
+    })
+}
+
+fn scan_procs(proc_root: &Path) -> Vec<ProcEntry> {
+    let mut out = Vec::new();
+    let rd = match fs::read_dir(proc_root) {
+        Ok(r) => r,
+        Err(_) => return out,
+    };
+    for ent in rd.flatten() {
+        let name = ent.file_name();
+        let name = name.to_string_lossy();
+        if !name.chars().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        if let Ok(pid) = name.parse::<i32>() {
+            if let Some(e) = read_proc_entry(proc_root, pid) {
+                out.push(e);
+            }
+        }
+    }
+    out
+}
+
+/// Match a process to at most one module. Path matches beat name patterns.
+fn match_proc(proc: &ProcEntry, modules: &[(String, PathBuf, Option<&'static RegistryEntry>)]) -> Option<usize> {
+    let cmd_l = proc.cmdline.to_ascii_lowercase();
+    let comm_l = proc.comm.to_ascii_lowercase();
+    let mut best: Option<(u8, usize)> = None;
+    for (idx, (id, path, reg)) in modules.iter().enumerate() {
+        let path_str = path.to_string_lossy().to_ascii_lowercase();
+        let mut priority = 0u8;
+        if !cmd_l.is_empty() && cmd_l.contains(&path_str) {
+            priority = 2;
+        } else if let Some(r) = reg {
+            for pat in r.process_patterns {
+                let p = pat.to_ascii_lowercase();
+                if comm_l == p || cmd_l.contains(&p) {
+                    priority = 1;
+                    break;
+                }
+            }
+        } else if comm_l == id.to_ascii_lowercase() || cmd_l.contains(&id.to_ascii_lowercase()) {
+            priority = 1;
+        }
+        if priority > 0 {
+            match best {
+                Some((bp, _)) if bp >= priority => {}
+                _ => best = Some((priority, idx)),
+            }
+        }
+    }
+    best.map(|(_, i)| i)
+}
+
+fn is_error_line(line: &str) -> bool {
+    let l = line.trim();
+    if l.is_empty() {
+        return false;
+    }
+    let low = l.to_ascii_lowercase();
+    // Ignore benign zero-failure summaries and explicit "no error" lines.
+    if low.contains("0 failed") || low.contains("0 error") || low.contains("no error") || low.contains("errors=0") {
+        return false;
+    }
+    low.contains("error")
+        || low.contains("fatal")
+        || low.contains("panic")
+        || low.contains("crash")
+        || low.contains("denied")
+        || low.contains("failed")
+}
+
+fn scan_logs(module_dir: &Path, config_dir: &Path, now: SystemTime) -> (u32, u64) {
+    let mut errors = 0u32;
+    let mut newest_age = 0u64;
+    let mut found = false;
+    let mut dirs: Vec<PathBuf> = vec![module_dir.to_path_buf()];
+    if config_dir.exists() {
+        dirs.push(config_dir.to_path_buf());
+    }
+    for dir in dirs {
+        let rd = match fs::read_dir(&dir) {
+            Ok(r) => r,
+            Err(_) => continue,
+        };
+        for ent in rd.flatten() {
+            let p = ent.path();
+            if !p.is_file() {
+                continue;
+            }
+            let name = ent.file_name().to_string_lossy().to_ascii_lowercase();
+            if !name.ends_with(".log") {
+                continue;
+            }
+            let meta = match fs::metadata(&p) {
+                Ok(m) => m,
+                Err(_) => continue,
+            };
+            if let Ok(modified) = meta.modified() {
+                let age = now.duration_since(modified).map(|d| d.as_secs()).unwrap_or(0);
+                if !found || age < newest_age {
+                    newest_age = age;
+                    found = true;
+                }
+            }
+            // Read at most the tail of the file (64 KiB) to bound cost.
+            let data = fs::read(&p).unwrap_or_default();
+            let start = data.len().saturating_sub(64 * 1024);
+            let text = String::from_utf8_lossy(&data[start..]);
+            for line in text.lines() {
+                if is_error_line(line) {
+                    errors += 1;
+                }
+            }
+        }
+    }
+    (errors, if found { newest_age } else { 0 })
+}
+
+fn cpu_percent(pid: i32, ticks: u64, prev: &mut HashMap<i32, (u64, Instant)>, now: Instant) -> f64 {
+    let pct = if let Some((old_ticks, old_at)) = prev.get(&pid) {
+        let elapsed = now.duration_since(*old_at).as_secs_f64();
+        if elapsed > 0.05 {
+            let delta = ticks.saturating_sub(*old_ticks) as f64;
+            // Linux USER_HZ is 100 on Android.
+            (delta / 100.0 / elapsed * 100.0).clamp(0.0, 100.0 * 16.0)
+        } else {
+            0.0
+        }
+    } else {
+        0.0
+    };
+    prev.insert(pid, (ticks, now));
+    pct
+}
+
+fn read_mode_file(path: &Path) -> String {
+    let text = fs::read_to_string(path).unwrap_or_default();
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
+        if let Some(m) = v.get("mode").and_then(|m| m.as_str()) {
+            if matches!(m, "coexist" | "secreto_first" | "read_only") {
+                return m.to_string();
+            }
+        }
+    }
+    "coexist".to_string()
+}
+
+fn scan_roots(modules_dir: &Path, proc_root: &Path, config_root: &Path, mode: &str) -> HarmonyReport {
+    let now_sys = SystemTime::now();
+    let procs = scan_procs(proc_root);
+    let now_inst = Instant::now();
+
+    let mut module_dirs: Vec<(String, PathBuf, Option<&'static RegistryEntry>)> = Vec::new();
+    if let Ok(rd) = fs::read_dir(modules_dir) {
+        for ent in rd.flatten() {
+            let p = ent.path();
+            if !p.is_dir() {
+                continue;
+            }
+            let id = ent.file_name().to_string_lossy().to_string();
+            let reg = registry_for(&id);
+            module_dirs.push((id, p, reg));
+        }
+    }
+    module_dirs.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let mut infos: Vec<ModuleInfo> = Vec::new();
+    let mut module_pids: Vec<Vec<(i32, String, u64, u64)>> = Vec::new(); // pid, comm, rss, ticks
+    for (id, path, reg) in &module_dirs {
+        let prop_path = path.join("module.prop");
+        let prop = parse_module_prop(&fs::read_to_string(&prop_path).unwrap_or_default());
+        let enabled = !path.join("disable").exists() && !path.join("remove").exists();
+        let remove_pending = path.join("remove").exists();
+        let has_service = path.join("service.sh").exists();
+        let config_dir = config_root.join(id);
+        let domains: Vec<String> = reg
+            .map(|r| r.domains.iter().map(|d| d.to_string()).collect())
+            .unwrap_or_default();
+        let name = prop.get("name").cloned().unwrap_or_else(|| id.clone());
+        let version = prop.get("version").cloned().unwrap_or_default();
+        let version_code = prop.get("versionCode").cloned().unwrap_or_default();
+        let author = prop.get("author").cloned().unwrap_or_default();
+        let path_str = path.to_string_lossy().to_string();
+        infos.push(ModuleInfo {
+            id: id.clone(),
+            name,
+            version,
+            version_code,
+            author,
+            role: reg.map(|r| r.role.to_string()).unwrap_or_else(|| "unknown".to_string()),
+            known: reg.is_some(),
+            enabled,
+            remove_pending,
+            path: path_str,
+            has_service,
+            processes: Vec::new(),
+            pids: Vec::new(),
+            rss_kb: 0,
+            config_dir: if config_dir.exists() {
+                config_dir.to_string_lossy().to_string()
+            } else {
+                String::new()
+            },
+            domains,
+        });
+        module_pids.push(Vec::new());
+    }
+
+    // Assign processes to modules.
+    for proc in &procs {
+        if let Some(idx) = match_proc(proc, &module_dirs) {
+            let (_, _, reg) = &module_dirs[idx];
+            // Unknown modules only count if the process really references their path.
+            if reg.is_none() {
+                let path_str = module_dirs[idx].1.to_string_lossy().to_ascii_lowercase();
+                if !proc.cmdline.to_ascii_lowercase().contains(&path_str) {
+                    continue;
+                }
+            }
+            module_pids[idx].push((proc.pid, proc.comm.clone(), proc.rss_kb, proc.ticks));
+        }
+    }
+
+    let mut cpu_prev: HashMap<i32, (u64, Instant)> = HashMap::new();
+    let mut healths: Vec<ModuleHealth> = Vec::new();
+    for (idx, info) in infos.iter_mut().enumerate() {
+        let reg = module_dirs[idx].2;
+        let procs_for_mod = &module_pids[idx];
+        let mut pids = Vec::new();
+        let mut names = Vec::new();
+        let mut rss_total = 0u64;
+        let mut cpu_total = 0.0f64;
+        let mut seen_names = HashSet::new();
+        for (pid, comm, rss, ticks) in procs_for_mod {
+            pids.push(*pid);
+            rss_total += *rss;
+            cpu_total += cpu_percent(*pid, *ticks, &mut cpu_prev, now_inst);
+            if seen_names.insert(comm.clone()) {
+                names.push(comm.clone());
+            }
+        }
+        pids.sort_unstable();
+        info.pids = pids.clone();
+        info.processes = names;
+        info.rss_kb = rss_total;
+
+        let (log_errors, log_age) = scan_logs(&module_dirs[idx].1, &config_root.join(&info.id), now_sys);
+        let expects_process = reg.map(|r| r.expects_process).unwrap_or(false);
+        let alive = !pids.is_empty();
+        let flags: Vec<String> = {
+            let mut f = Vec::new();
+            if !info.enabled {
+                f.push("disabled".to_string());
+            }
+            if info.remove_pending {
+                f.push("remove_pending".to_string());
+            }
+            f
+        };
+
+        let (state, detail) = if !info.enabled || info.remove_pending {
+            (
+                "stopped".to_string(),
+                if info.remove_pending {
+                    "remove pending; waiting for reboot".to_string()
+                } else {
+                    "module disabled".to_string()
+                },
+            )
+        } else if expects_process && !alive {
+            ("stopped".to_string(), "expected process not running".to_string())
+        } else if log_errors > 0 {
+            (
+                "degraded".to_string(),
+                format!("{} error-like log line(s) in module/config log", log_errors),
+            )
+        } else if expects_process && alive {
+            (
+                "healthy".to_string(),
+                format!("running pid {}", pids[0]),
+            )
+        } else if alive {
+            ("healthy".to_string(), format!("running pid {}", pids[0]))
+        } else {
+            ("healthy".to_string(), "no persistent daemon expected".to_string())
+        };
+
+        healths.push(ModuleHealth {
+            id: info.id.clone(),
+            state,
+            process_alive: alive,
+            pid: pids.first().copied().unwrap_or(0),
+            rss_kb: rss_total,
+            cpu_pct: (cpu_total * 100.0).round() / 100.0,
+            log_errors_24h: log_errors,
+            log_last_write_age_s: log_age,
+            flags,
+            detail,
+        });
+    }
+
+    // Ownership matrix.
+    let mut ownership = Vec::new();
+    let enabled_modules: Vec<&ModuleInfo> = infos.iter().filter(|m| m.enabled && !m.remove_pending).collect();
+    for domain in DOMAIN_ORDER {
+        let owners: Vec<&ModuleInfo> = enabled_modules
+            .iter()
+            .filter(|m| m.id != "secreto_space" && m.domains.iter().any(|d| d == domain))
+            .copied()
+            .collect();
+        let secreto_owns = SECRETO_DOMAINS.contains(domain);
+        if !secreto_owns && owners.is_empty() {
+            continue;
+        }
+        let owner_names: Vec<String> = owners.iter().map(|m| m.id.clone()).collect();
+        let (owner, policy, reason) = if secreto_owns {
+            if !owners.is_empty() {
+                (
+                    owner_names.join("+"),
+                    "yield".to_string(),
+                    format!("overlap with {}; Secreto Space yields this domain", owner_names.join(", ")),
+                )
+            } else {
+                (
+                    "secreto_space".to_string(),
+                    "own".to_string(),
+                    "no other enabled module claims this domain".to_string(),
+                )
+            }
+        } else {
+            (
+                owner_names.join("+"),
+                "yield".to_string(),
+                format!("owned by {}; Secreto Space does not write this domain", owner_names.join(", ")),
+            )
+        };
+        ownership.push(Ownership {
+            domain: domain.to_string(),
+            owner,
+            secreto_policy: policy,
+            reason,
+            knobs: domain_knobs(domain),
+        });
+    }
+
+    // Conflicts.
+    let mut conflicts = Vec::new();
+    // 1. Secreto Space domain overlap.
+    for own in &ownership {
+        if own.secreto_policy == "yield" && SECRETO_DOMAINS.contains(&own.domain.as_str()) {
+            let mods: Vec<String> = own
+                .owner
+                .split('+')
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string())
+                .collect();
+            let mut list = mods.clone();
+            list.push("secreto_space".to_string());
+            conflicts.push(Conflict {
+                id: format!("overlap-{}-{}", own.domain, mods.join("-")),
+                severity: "warning".to_string(),
+                kind: "domain_overlap".to_string(),
+                modules: list,
+                domain: own.domain.clone(),
+                action: "yield".to_string(),
+                message: format!(
+                    "{} is also claimed by {}; Secreto Space will not write overlapping knobs.",
+                    own.domain,
+                    mods.join(", ")
+                ),
+            });
+        }
+    }
+    // 2. Duplicate roles across enabled modules.
+    let dup_checks: &[(&str, &str, &str)] = &[
+        ("attestation", "duplicate-attestation", "Multiple attestation modules are active (integrity-box/teesim); do not auto-uninstall, check manually if banking/Play Integrity fails."),
+        ("zygisk_hook", "duplicate-zygisk", "Multiple Zygisk/hook layers are active (rezygisk/Vector/HMA); overhead is expected, review if not needed."),
+        ("touch", "duplicate-touch", "Multiple touch modules are active (TouchHeal/RTI); if touch issues appear, diagnose with RTI removed first."),
+    ];
+    for (domain, cid, msg) in dup_checks {
+        let owners: Vec<&ModuleInfo> = enabled_modules
+            .iter()
+            .filter(|m| m.id != "secreto_space" && m.domains.iter().any(|d| d == domain))
+            .copied()
+            .collect();
+        if owners.len() > 1 {
+            conflicts.push(Conflict {
+                id: cid.to_string(),
+                severity: "warning".to_string(),
+                kind: "duplicate_role".to_string(),
+                modules: owners.iter().map(|m| m.id.clone()).collect(),
+                domain: domain.to_string(),
+                action: "advisory".to_string(),
+                message: msg.to_string(),
+            });
+        }
+    }
+    // 3. Health-derived conflicts.
+    for h in &healths {
+        if h.state == "stopped" || h.state == "error" {
+            conflicts.push(Conflict {
+                id: format!("down-{}", h.id),
+                severity: "error".to_string(),
+                kind: "module_down".to_string(),
+                modules: vec![h.id.clone()],
+                domain: String::new(),
+                action: "advisory".to_string(),
+                message: format!("Module {} is {}: {}", h.id, h.state, h.detail),
+            });
+        } else if h.state == "degraded" {
+            conflicts.push(Conflict {
+                id: format!("log-{}", h.id),
+                severity: "warning".to_string(),
+                kind: "log_error".to_string(),
+                modules: vec![h.id.clone()],
+                domain: String::new(),
+                action: "advisory".to_string(),
+                message: format!("Module {} has {} error-like log line(s).", h.id, h.log_errors_24h),
+            });
+        }
+        if h.rss_kb >= RSS_OVERHEAD_KB {
+            conflicts.push(Conflict {
+                id: format!("rss-{}", h.id),
+                severity: "info".to_string(),
+                kind: "resource_overhead".to_string(),
+                modules: vec![h.id.clone()],
+                domain: String::new(),
+                action: "advisory".to_string(),
+                message: format!("Module {} uses ~{} MB RSS across its processes.", h.id, h.rss_kb / 1024),
+            });
+        }
+    }
+
+    // Summary.
+    let mut summary = HealthSummary::default();
+    for h in &healths {
+        match h.state.as_str() {
+            "healthy" => summary.healthy += 1,
+            "degraded" => summary.degraded += 1,
+            "stopped" => summary.stopped += 1,
+            "error" => summary.error += 1,
+            _ => summary.unknown += 1,
+        }
+    }
+
+    HarmonyReport {
+        mode: mode.to_string(),
+        scanned_at: now_epoch(),
+        modules: infos,
+        health: healths,
+        ownership,
+        conflicts,
+        health_summary: summary,
+        pending_actions: Vec::new(),
+    }
+}
+
+fn scan_live_with_mode(mode: &str) -> HarmonyReport {
+    scan_roots(
+        Path::new(MODULES_DIR),
+        Path::new(PROC_DIR),
+        Path::new(CONFIG_ROOT),
+        mode,
+    )
+}
+
+static CACHE: Mutex<Option<(HarmonyReport, Instant)>> = Mutex::new(None);
+
+/// Cached report for snapshot/IPC. Rescans when older than `max_age`.
+pub fn cached(max_age: Duration) -> HarmonyReport {
+    if let Ok(guard) = CACHE.lock() {
+        if let Some((rep, at)) = guard.as_ref() {
+            if at.elapsed() < max_age {
+                return rep.clone();
+            }
+        }
+    }
+    scan_fresh()
+}
+
+/// Force a fresh scan and update the cache.
+pub fn scan_fresh() -> HarmonyReport {
+    let mode = read_mode_file(Path::new(HARMONY_MODE_FILE));
+    let rep = scan_live_with_mode(&mode);
+    if let Ok(mut guard) = CACHE.lock() {
+        *guard = Some((rep.clone(), Instant::now()));
+    }
+    rep
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    static TMP_SEQ: AtomicU32 = AtomicU32::new(0);
+
+    struct TmpTree {
+        root: PathBuf,
+        modules: PathBuf,
+        proc_dir: PathBuf,
+        config: PathBuf,
+    }
+
+    impl TmpTree {
+        fn new(tag: &str) -> Self {
+            let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+            let root = std::env::temp_dir().join(format!(
+                "harmony-test-{}-{}-{}",
+                tag,
+                std::process::id(),
+                seq
+            ));
+            let _ = fs::remove_dir_all(&root);
+            let modules = root.join("modules");
+            let proc_dir = root.join("proc");
+            let config = root.join("config");
+            fs::create_dir_all(&modules).unwrap();
+            fs::create_dir_all(&proc_dir).unwrap();
+            fs::create_dir_all(&config).unwrap();
+            Self { root, modules, proc_dir, config }
+        }
+
+        fn add_module(&self, id: &str, version: &str) -> PathBuf {
+            let dir = self.modules.join(id);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join("module.prop"),
+                format!("id={}\nname={} Display\nversion={}\nversionCode=7\nauthor=Tester\n", id, id, version),
+            )
+            .unwrap();
+            dir
+        }
+
+        fn add_proc(&self, pid: i32, comm: &str, cmdline: &str, rss_kb: u64) {
+            let dir = self.proc_dir.join(pid.to_string());
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("comm"), format!("{}\n", comm)).unwrap();
+            fs::write(dir.join("cmdline"), format!("{}\0", cmdline)).unwrap();
+            fs::write(dir.join("status"), format!("Name:\t{}\nVmRSS:\t{} kB\n", comm, rss_kb)).unwrap();
+            // fields: pid (comm) state ppid ... utime at index 11, stime at 12
+            let mut fields = vec!["0"; 13];
+            fields[11] = "10";
+            fields[12] = "5";
+            fs::write(dir.join("stat"), format!("{} ({}) S {}\n", pid, comm, fields.join(" "))).unwrap();
+        }
+    }
+
+    impl Drop for TmpTree {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[test]
+    fn parses_module_prop_with_crlf_and_bom() {
+        let map = parse_module_prop("\u{feff}id=foo\r\nname=Foo Bar\r\n# comment\r\nversion=1.2.3\r\n");
+        assert_eq!(map.get("id").map(String::as_str), Some("foo"));
+        assert_eq!(map.get("name").map(String::as_str), Some("Foo Bar"));
+        assert_eq!(map.get("version").map(String::as_str), Some("1.2.3"));
+        assert_eq!(map.len(), 3);
+    }
+
+    #[test]
+    fn inventory_lists_known_and_unknown_modules_with_flags() {
+        let t = TmpTree::new("inventory");
+        t.add_module("AstralOpt", "4.0.1");
+        let unknown = t.add_module("weird-mod", "1.0");
+        fs::write(unknown.join("disable"), "").unwrap();
+        let rep = scan_roots(&t.modules, &t.proc_dir, &t.config, "coexist");
+        assert_eq!(rep.mode, "coexist");
+        let astral = rep.modules.iter().find(|m| m.id == "AstralOpt").unwrap();
+        assert!(astral.known);
+        assert!(astral.enabled);
+        assert_eq!(astral.domains, vec!["sched_rt"]);
+        let weird = rep.modules.iter().find(|m| m.id == "weird-mod").unwrap();
+        assert!(!weird.known);
+        assert!(!weird.enabled);
+        assert!(weird.domains.is_empty());
+    }
+
+    #[test]
+    fn health_detects_running_and_stopped_daemons() {
+        let t = TmpTree::new("health");
+        t.add_module("AstralOpt", "4.0.1");
+        t.add_module("touchheal_a50", "0.1");
+        t.add_proc(100, "AstralOpt", "AstralOpt", 2048);
+        let rep = scan_roots(&t.modules, &t.proc_dir, &t.config, "coexist");
+        let astral = rep.health.iter().find(|h| h.id == "AstralOpt").unwrap();
+        assert_eq!(astral.state, "healthy");
+        assert!(astral.process_alive);
+        assert_eq!(astral.pid, 100);
+        assert_eq!(astral.rss_kb, 2048);
+        let touch = rep.health.iter().find(|h| h.id == "touchheal_a50").unwrap();
+        assert_eq!(touch.state, "stopped");
+        assert!(!touch.process_alive);
+    }
+
+    #[test]
+    fn ownership_yields_overlap_with_encore() {
+        let t = TmpTree::new("overlap");
+        t.add_module("secreto_space", "0.1.7");
+        t.add_module("encore", "5.2.2");
+        t.add_module("AstralOpt", "4.0.1");
+        let rep = scan_roots(&t.modules, &t.proc_dir, &t.config, "coexist");
+        let cpu = rep.ownership.iter().find(|o| o.domain == "cpu_freq").unwrap();
+        assert_eq!(cpu.secreto_policy, "yield");
+        assert_eq!(cpu.owner, "encore");
+        let net = rep.ownership.iter().find(|o| o.domain == "net").unwrap();
+        assert_eq!(net.secreto_policy, "own");
+        assert_eq!(net.owner, "secreto_space");
+        let sched = rep.ownership.iter().find(|o| o.domain == "sched_rt").unwrap();
+        assert_eq!(sched.secreto_policy, "yield");
+        assert_eq!(sched.owner, "AstralOpt");
+        assert!(rep.conflicts.iter().any(|c| c.kind == "domain_overlap" && c.domain == "cpu_freq"));
+    }
+
+    #[test]
+    fn ownership_owns_all_secreto_domains_when_no_peer_tuner() {
+        let t = TmpTree::new("own");
+        t.add_module("secreto_space", "0.1.7");
+        t.add_module("AstralOpt", "4.0.1");
+        let rep = scan_roots(&t.modules, &t.proc_dir, &t.config, "read_only");
+        assert_eq!(rep.mode, "read_only");
+        for d in SECRETO_DOMAINS {
+            let o = rep.ownership.iter().find(|o| o.domain == *d).unwrap();
+            assert_eq!(o.secreto_policy, "own", "domain {}", d);
+        }
+    }
+
+    #[test]
+    fn duplicate_roles_and_overhead_are_reported() {
+        let t = TmpTree::new("dups");
+        t.add_module("integrity-box", "v53");
+        t.add_module("teesim", "v4.0");
+        t.add_module("rezygisk", "v4");
+        t.add_module("zygisk_vector", "v2.2");
+        t.add_module("touchheal_a50", "0.1");
+        t.add_module("rawtouchinput", "v2.8.2");
+        t.add_proc(10, "teesim", "teesim", 150 * 1024);
+        t.add_proc(11, "vectord", "vectord", 140 * 1024);
+        t.add_proc(12, "busybox", "busybox sh /data/adb/modules/touchheal_a50/service.sh", 1024);
+        let rep = scan_roots(&t.modules, &t.proc_dir, &t.config, "coexist");
+        assert!(rep.conflicts.iter().any(|c| c.kind == "duplicate_role" && c.domain == "attestation"));
+        assert!(rep.conflicts.iter().any(|c| c.kind == "duplicate_role" && c.domain == "zygisk_hook"));
+        assert!(rep.conflicts.iter().any(|c| c.kind == "duplicate_role" && c.domain == "touch"));
+        assert!(rep.conflicts.iter().any(|c| c.kind == "resource_overhead" && c.modules == vec!["teesim".to_string()]));
+        assert!(rep.health.iter().any(|h| h.id == "touchheal_a50" && h.process_alive));
+    }
+
+    #[test]
+    fn log_errors_mark_module_degraded_but_zero_failed_is_ignored() {
+        let t = TmpTree::new("logs");
+        let dir = t.add_module("AstralOpt", "4.0.1");
+        t.add_proc(100, "AstralOpt", "AstralOpt", 2048);
+        fs::create_dir_all(t.config.join("AstralOpt")).unwrap();
+        fs::write(t.config.join("AstralOpt").join("daemon.log"), "startup ok\n0 failed\nassign done\n").unwrap();
+        let rep = scan_roots(&t.modules, &t.proc_dir, &t.config, "coexist");
+        let h = rep.health.iter().find(|h| h.id == "AstralOpt").unwrap();
+        assert_eq!(h.log_errors_24h, 0);
+        fs::write(t.config.join("AstralOpt").join("daemon.log"), "error: permission denied\n").unwrap();
+        let rep2 = scan_roots(&t.modules, &t.proc_dir, &t.config, "coexist");
+        let h2 = rep2.health.iter().find(|h| h.id == "AstralOpt").unwrap();
+        assert_eq!(h2.log_errors_24h, 1);
+        assert_eq!(h2.state, "degraded");
+        let _ = dir;
+    }
+
+    #[test]
+    fn read_mode_defaults_and_accepts_valid_modes() {
+        let t = TmpTree::new("mode");
+        let f = t.root.join("harmony.json");
+        assert_eq!(read_mode_file(&f), "coexist");
+        fs::write(&f, r#"{"mode":"secreto_first"}"#).unwrap();
+        assert_eq!(read_mode_file(&f), "secreto_first");
+        fs::write(&f, r#"{"mode":"bogus"}"#).unwrap();
+        assert_eq!(read_mode_file(&f), "coexist");
+    }
+}

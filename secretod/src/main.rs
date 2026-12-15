@@ -15,6 +15,7 @@ mod capture;
 mod daemon;
 mod detect;
 mod fps;
+mod harmony;
 mod net;
 mod powercfg;
 mod priority;
@@ -261,6 +262,7 @@ pub struct Snapshot {
     pub sleeping_apps: Vec<String>,
     pub recording: bool,
     pub record_path: String,
+    pub harmony: crate::harmony::HarmonyReport,
 }
 
 fn read_gpu() -> GpuState {
@@ -457,6 +459,7 @@ fn take_snapshot(
         sleeping_apps: crate::session::sleeping_apps(),
         recording,
         record_path,
+        harmony: crate::harmony::cached(crate::harmony::CACHE_TTL),
     }
 }
 
@@ -480,6 +483,10 @@ fn handle_client(
         let mut last_fps = None;
         let mut last_fps_time = Instant::now();
         serde_json::to_string(&take_snapshot(start, &detector, current_st, &active_pkg, &mut last_fps, &mut last_fps_time)).unwrap_or_default()
+    } else if req == "modules_get" {
+        serde_json::to_string(&crate::harmony::cached(crate::harmony::CACHE_TTL)).unwrap_or_default()
+    } else if req == "modules_scan" {
+        serde_json::to_string(&crate::harmony::scan_fresh()).unwrap_or_default()
     } else if req == "list_games" {
         let list = detector.read().unwrap().list_all_games();
         serde_json::to_string(&list).unwrap_or_default()

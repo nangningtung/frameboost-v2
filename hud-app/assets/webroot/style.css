@@ -2921,3 +2921,237 @@ button:disabled,
   flex: 1;
   justify-content: center;
 }
+
+/* ---------------------------------------------------------------- Module Harmony (read-only System panel) */
+.harmony-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin-bottom: 10px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-mid);
+}
+
+.harmony-summary .harmony-mode {
+  color: var(--accent);
+  font-weight: 700;
+  letter-spacing: 0.05em;
+}
+
+.harmony-summary .harmony-count.ok { color: var(--ok); }
+.harmony-summary .harmony-count.warn { color: var(--warn); }
+.harmony-summary .harmony-count.bad { color: var(--bad); }
+.harmony-summary .harmony-count.muted,
+.harmony-summary .harmony-age { color: var(--text-dim); }
+.harmony-summary .harmony-sep { color: var(--text-dim); opacity: 0.6; }
+
+.harmony-subhead {
+  margin: 12px 0 6px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+.harmony-modules,
+.harmony-ownership,
+.harmony-conflicts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.harmony-card,
+.harmony-row {
+  background: var(--bg-raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  min-width: 0;
+}
+
+.harmony-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.harmony-card-title {
+  min-width: 0;
+  flex: 1 1 140px;
+}
+
+.harmony-name {
+  display: block;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.harmony-version {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+
+.harmony-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.harmony-badge {
+  font-size: 9px;
+  padding: 3px 8px;
+  letter-spacing: 0.04em;
+}
+
+.badge.info,
+.harmony-chip-policy.info {
+  color: var(--accent);
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+
+.harmony-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin-top: 6px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-sub);
+}
+
+.harmony-meta .harmony-sep { color: var(--text-dim); }
+
+.harmony-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 7px;
+}
+
+.harmony-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 3px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-strong);
+  background: var(--bg-base);
+  color: var(--text-mid);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+
+.harmony-chip-policy {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-strong);
+  background: var(--bg-surface);
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.harmony-chip-policy.active {
+  color: var(--ok);
+  border-color: rgba(129, 201, 149, 0.35);
+  background: var(--ok-soft);
+}
+
+.harmony-chip-policy.warn {
+  color: var(--warn);
+  border-color: rgba(255, 185, 94, 0.35);
+  background: var(--warn-soft);
+}
+
+.harmony-chip-policy.danger {
+  color: var(--bad);
+  border-color: rgba(242, 139, 130, 0.35);
+  background: var(--bad-soft);
+}
+
+.harmony-detail,
+.harmony-reason,
+.harmony-message {
+  margin-top: 6px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--text-sub);
+  overflow-wrap: anywhere;
+}
+
+.harmony-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+  min-width: 0;
+}
+
+.harmony-domain {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.harmony-owner {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-mid);
+  overflow-wrap: anywhere;
+}
+
+.harmony-conflict-mods {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-mid);
+  overflow-wrap: anywhere;
+}
+
+.harmony-action {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+@media (max-width: 340px) {
+  .harmony-card,
+  .harmony-row {
+    padding: 8px 10px;
+  }
+
+  .harmony-card-head {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
