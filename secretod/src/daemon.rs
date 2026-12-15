@@ -107,6 +107,10 @@ impl AutoDaemon {
     }
 
     pub fn tick(&mut self) -> DaemonState {
+        // Harmony drift guard: detect another module overwriting knobs we own.
+        // Advisory only in Phase 2; never write sysfs from this hook.
+        crate::harmony::tick();
+
         // Powercfg contract: consume a pending external mode request and
         // re-apply the profile if the global override changed mid-session.
         if crate::powercfg::consume().is_some() && !self.current_game.is_empty() {
@@ -341,8 +345,26 @@ impl AutoDaemon {
         }
     }
 
+    fn harmony_apply_allowed(&self) -> bool {
+        crate::harmony::policy_allows("gpu_freq")
+            && crate::harmony::policy_allows("cpu_freq")
+    }
+
+    fn apply_profile_gated(&self, boost: &BoostProfile) -> bool {
+        if !self.harmony_apply_allowed() {
+            log_line("harmony: YIELD, skipping profile apply (domain owned by another module or read_only)");
+            return false;
+        }
+        let rep = apply_profile(boost);
+        crate::harmony::note_write("cpu_freq", crate::apply::GPU_MIN, &boost.gpu_min.to_string());
+        rep.success
+    }
+
     fn keepalive_apply(&self) {
         if let Some(prof) = &self.active_profile {
+            if !self.harmony_apply_allowed() {
+                return;
+            }
             // FPS-aware floor: when the game is frame-starved (avg FPS < 90%
             // of the panel rate), raise the WARN floor so a thermal dip does
             // not yank clocks down and cause a stutter cascade. The raise is
@@ -477,14 +499,14 @@ impl AutoDaemon {
                 if self.apply_fail_streak >= 3 {
                     // suspended; checked again next state transition
                 } else {
-                    let rep = apply_profile(&boost);
-                    if rep.success {
+                    let ok = self.apply_profile_gated(&boost);
+                    if ok {
                         self.apply_fail_streak = 0;
                     } else {
                         self.apply_fail_streak += 1;
                         log_line(&format!(
-                            "apply: {:?} (failure {} of 3, then suspend)",
-                            rep.errors, self.apply_fail_streak
+                            "apply: harmony-gated failure {} of 3",
+                            self.apply_fail_streak
                         ));
                     }
                 }
@@ -536,14 +558,14 @@ impl AutoDaemon {
                     if self.apply_fail_streak >= 3 {
                         // suspended; leave stock knobs
                     } else {
-                        let rep = apply_profile(&warn);
-                        if rep.success {
+                        let ok = self.apply_profile_gated(&warn);
+                        if ok {
                             self.apply_fail_streak = 0;
                         } else {
                             self.apply_fail_streak += 1;
                             log_line(&format!(
-                                "apply warn: {:?} (failure {} of 3, then suspend)",
-                                rep.errors, self.apply_fail_streak
+                                "apply warn: harmony-gated failure {} of 3",
+                                self.apply_fail_streak
                             ));
                         }
                     }

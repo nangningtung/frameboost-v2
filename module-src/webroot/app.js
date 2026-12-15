@@ -238,6 +238,7 @@
         if (tab.dataset.tab === "tab-system") {
           loadProbe();
           loadHarmony(false);
+          loadHarmonyMode();
         }
       }
     });
@@ -768,6 +769,219 @@
 
   document.getElementById("btn-harmony-scan")?.addEventListener("click", () => {
     loadHarmony(true);
+  });
+
+  // Module Harmony Phase 2: policy mode selector + plan preview / apply.
+  const HARMONY_MODES = ["coexist", "secreto_first", "read_only"];
+  let harmonyModeBusy = false;
+  let harmonyModeSeq = 0;
+  let harmonyPlanBusy = false;
+  let harmonyPlanSeq = 0;
+  let harmonyApplyBusy = false;
+  let harmonyApplySeq = 0;
+
+  // Generic, defensive JSON parser for mode / plan / apply replies. Unlike
+  // parseHarmonyPayload this does not assume a module-report shape.
+  function parseHarmonyJson(raw) {
+    if (!raw) return null;
+    if (typeof raw === "object") return Array.isArray(raw) ? null : raw;
+    if (typeof raw !== "string") return null;
+    const text = raw.trim();
+    if (!text) return null;
+    try {
+      const parsed = JSON.parse(text);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+      return parsed;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function setHarmonyApplyStatus(html) {
+    const el = document.getElementById("harmony-apply-status");
+    if (el) el.innerHTML = html;
+  }
+
+  async function loadHarmonyMode() {
+    if (harmonyModeBusy) return;
+    harmonyModeBusy = true;
+    const seq = ++harmonyModeSeq;
+    const select = document.getElementById("harmony-mode-select");
+    let raw = null;
+    try {
+      raw = await sendSocketCmd("harmony_get_mode");
+    } catch (e) {
+      raw = null;
+    }
+    if (seq !== harmonyModeSeq) {
+      harmonyModeBusy = false;
+      return;
+    }
+    const data = parseHarmonyJson(raw);
+    if (data && String(data.status).toLowerCase() === "ok" && HARMONY_MODES.indexOf(String(data.mode)) !== -1) {
+      const mode = String(data.mode);
+      if (select) {
+        select.value = mode;
+        select.dataset.harmonyMode = mode;
+      }
+      setHarmonyApplyStatus(`Mode: <span class="harmony-mode">${escapeHtml(mode.toUpperCase())}</span>`);
+    } else {
+      const message = data && data.message ? String(data.message) : "Mode unavailable.";
+      setHarmonyApplyStatus(`Mode unavailable. ${escapeHtml(message)}`);
+    }
+    harmonyModeBusy = false;
+  }
+
+  const harmonyModeSelect = document.getElementById("harmony-mode-select");
+  harmonyModeSelect?.addEventListener("change", async () => {
+    const nextMode = harmonyModeSelect.value;
+    if (HARMONY_MODES.indexOf(nextMode) === -1) return;
+    if (harmonyModeSelect.dataset.harmonyMode && harmonyModeSelect.dataset.harmonyMode === nextMode) return;
+    harmonyModeSelect.disabled = true;
+    let raw = null;
+    try {
+      raw = await sendSocketCmd(`harmony_set_mode ${nextMode}`);
+    } catch (e) {
+      raw = null;
+    }
+    harmonyModeSelect.disabled = false;
+    const data = parseHarmonyJson(raw);
+    if (data && String(data.status).toLowerCase() === "ok" && HARMONY_MODES.indexOf(String(data.mode)) !== -1) {
+      harmonyModeSelect.dataset.harmonyMode = String(data.mode);
+      showToast(`Mode: ${data.mode}`);
+      loadHarmonyMode();
+      loadHarmony(false);
+      previewHarmonyPlan();
+    } else {
+      const message = data && data.message ? String(data.message) : "Could not change mode.";
+      if (harmonyModeSelect.dataset.harmonyMode) harmonyModeSelect.value = harmonyModeSelect.dataset.harmonyMode;
+      showToast(`Failed: ${message}`);
+      setHarmonyApplyStatus(`Mode change failed. ${escapeHtml(message)}`);
+    }
+  });
+
+  function renderHarmonyPlanSummary(plan) {
+    const actions = Array.isArray(plan.actions)
+      ? plan.actions.filter((a) => a && typeof a === "object")
+      : [];
+    const applyActions = actions.filter((a) => String(a.action).toLowerCase() === "apply");
+    const skipActions = actions.filter((a) => String(a.action).toLowerCase() !== "apply");
+    const conflicts = Array.isArray(plan.conflicts) ? plan.conflicts.length : 0;
+    const mode = String(plan.mode || "unknown");
+    const parts = [
+      `<div class="harmony-plan-head">Plan <span class="harmony-mode">${escapeHtml(mode.toUpperCase())}</span>: ` +
+        `<span class="harmony-count ok">${applyActions.length} apply</span> · ` +
+        `<span class="harmony-count warn">${skipActions.length} skip</span> · ` +
+        `<span class="harmony-count ${conflicts ? "bad" : "muted"}">${conflicts} conflict${conflicts === 1 ? "" : "s"}</span></div>`,
+    ];
+    if (skipActions.length) {
+      const cap = 8;
+      const items = skipActions.slice(0, cap).map((a) => {
+        const domain = a.domain != null ? String(a.domain) : "--";
+        const action = String(a.action || "skip");
+        const reason = a.reason ? ` — ${escapeHtml(a.reason)}` : "";
+        return `<div class="harmony-plan-skip">` +
+          `<span class="badge warn harmony-badge">${escapeHtml(action)}</span> ` +
+          `<span class="harmony-domain">${escapeHtml(domain)}</span>${reason}</div>`;
+      });
+      if (skipActions.length > cap) {
+        items.push(`<div class="harmony-plan-more">+${skipActions.length - cap} more</div>`);
+      }
+      parts.push(`<div class="harmony-plan-skips">${items.join("")}</div>`);
+    }
+    return parts.join("");
+  }
+
+  async function previewHarmonyPlan() {
+    if (harmonyPlanBusy) return;
+    harmonyPlanBusy = true;
+    const seq = ++harmonyPlanSeq;
+    const btn = document.getElementById("btn-harmony-preview");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Previewing...";
+    }
+    let raw = null;
+    try {
+      raw = await sendSocketCmd("harmony_plan");
+    } catch (e) {
+      raw = null;
+    }
+    if (seq !== harmonyPlanSeq) {
+      harmonyPlanBusy = false;
+      if (btn) btn.disabled = false;
+      return;
+    }
+    const plan = parseHarmonyJson(raw);
+    setHarmonyApplyStatus(plan ? renderHarmonyPlanSummary(plan) : "Plan unavailable.");
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Preview plan";
+    }
+    harmonyPlanBusy = false;
+  }
+
+  async function applyHarmonyPlan() {
+    if (harmonyApplyBusy) return;
+    const confirmed = window.confirm(
+      "Apply the current harmony plan?\n\n" +
+        "This re-applies the current game profile under the selected policy: knobs you own are configured, " +
+        "while knobs owned by other modules are left to their owners. Use Preview plan to inspect first."
+    );
+    if (!confirmed) return;
+    harmonyApplyBusy = true;
+    const seq = ++harmonyApplySeq;
+    const btn = document.getElementById("btn-harmony-apply");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Applying...";
+    }
+    setHarmonyApplyStatus("Applying plan...");
+    let raw = null;
+    try {
+      raw = await sendSocketCmd("harmony_apply");
+    } catch (e) {
+      raw = null;
+    }
+    if (seq !== harmonyApplySeq) {
+      harmonyApplyBusy = false;
+      if (btn) btn.disabled = false;
+      return;
+    }
+    const res = parseHarmonyJson(raw);
+    if (!res || String(res.status).toLowerCase() !== "ok") {
+      const message = res && res.message ? String(res.message) : "Apply failed or unavailable.";
+      setHarmonyApplyStatus(`Apply failed. ${escapeHtml(message)}`);
+      showToast(`Apply failed: ${message}`);
+    } else {
+      const applied = Array.isArray(res.applied) ? res.applied.length : 0;
+      const skipped = Array.isArray(res.skipped) ? res.skipped.length : 0;
+      const drift = Array.isArray(res.drift) ? res.drift.length : 0;
+      const mode = String(res.mode || "");
+      setHarmonyApplyStatus(
+        `<div class="harmony-plan-head">Applied <span class="harmony-count ok">${applied}</span> · ` +
+          `skipped <span class="harmony-count warn">${skipped}</span> · ` +
+          `drift <span class="harmony-count bad">${drift}</span>` +
+          (mode ? ` · <span class="harmony-mode">${escapeHtml(mode.toUpperCase())}</span>` : "") +
+          `</div>` +
+          (res.message ? `<div class="harmony-plan-note">${escapeHtml(res.message)}</div>` : "")
+      );
+      showToast(`Harmony applied: ${applied} applied, ${skipped} skipped`);
+    }
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Apply plan";
+    }
+    harmonyApplyBusy = false;
+    loadHarmony(false);
+    previewHarmonyPlan();
+  }
+
+  document.getElementById("btn-harmony-preview")?.addEventListener("click", () => {
+    previewHarmonyPlan();
+  });
+  document.getElementById("btn-harmony-apply")?.addEventListener("click", () => {
+    applyHarmonyPlan();
   });
 
   function reportWhen(epochSeconds) {
@@ -3038,6 +3252,7 @@
   });
   refreshGosStatus();
   loadHarmony(false);
+  loadHarmonyMode();
 
   // Floating HUD Controller
   function updateHudToggleState() {

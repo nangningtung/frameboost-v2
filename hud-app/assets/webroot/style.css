@@ -3144,6 +3144,82 @@ button:disabled,
   color: var(--text-dim);
 }
 
+/* Phase 2: policy mode + plan controls */
+.harmony-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--bg-inset);
+  min-width: 0;
+}
+
+.harmony-control-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+.harmony-mode-select {
+  width: 100%;
+  max-width: 100%;
+}
+
+.harmony-control-actions {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.harmony-control-actions > .hud-btn {
+  flex: 1 1 130px;
+}
+
+.harmony-apply-status {
+  display: flex;
+  flex-direction: column;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-mid);
+  overflow-wrap: anywhere;
+}
+
+.harmony-plan-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+
+.harmony-plan-skips {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 2px;
+}
+
+.harmony-plan-skip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  line-height: 1.4;
+}
+
+.harmony-plan-more,
+.harmony-plan-note {
+  color: var(--text-dim);
+  font-size: 10px;
+}
+
 @media (max-width: 340px) {
   .harmony-card,
   .harmony-row {

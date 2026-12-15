@@ -625,6 +625,19 @@
             <button class="hud-btn outline" id="btn-harmony-scan">Scan</button>
           </div>
           <p class="panel-note block">Installed root modules &amp; conflict guard</p>
+          <div class="harmony-controls">
+            <label class="harmony-control-label" for="harmony-mode-select">Policy mode</label>
+            <select class="hud-select harmony-mode-select" id="harmony-mode-select">
+              <option value="coexist">Coexist</option>
+              <option value="secreto_first">Secreto first</option>
+              <option value="read_only">Read only</option>
+            </select>
+            <div class="btn-group harmony-control-actions">
+              <button class="hud-btn outline" id="btn-harmony-preview">Preview plan</button>
+              <button class="hud-btn primary" id="btn-harmony-apply">Apply plan</button>
+            </div>
+            <div class="status-line harmony-apply-status" id="harmony-apply-status">Mode: loading...</div>
+          </div>
           <div class="status-line harmony-summary" id="harmony-summary">Status: loading module report...</div>
           <div class="harmony-modules" id="harmony-modules">
             <div class="report-empty">Loading modules...</div>

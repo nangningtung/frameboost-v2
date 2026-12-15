@@ -1,4 +1,4 @@
-# Secreto Space - Project Report
+﻿# Secreto Space - Project Report
 
 Status: **0.1.7 (2026-12-04) - rilis untuk A50; semua fitur inti terverifikasi di device; uninstall mengembalikan seluruh knob stok dan mengarsipkan data pengguna tanpa memblokir boot; modul tidak lagi mengirim payload `system/`, daemon berjalan dari `$MODDIR/bin/secretod`; dialog View/Copy export membaca JSON satu baris sehingga data tampil utuh; side panel keluar-masuk game instan (245-375 ms); state terakhir tersimpan di semua lapisan; capture preset + timer + tanpa batas waktu + aksen dinamis di side panel; renice + ionice game berjurnal; kontrak powercfg.json kompatibel Scene; standby hint + fail-safe apply + polling adaptif; daemon panic-resilient (catch_unwind + lock anti-poison); eksperimen HUD in-process dan app manager native sudah dihapus (tersedia di riwayat git); tombol KernelSU access di WebUI; cover flow flat + tema statis + daemon snapshot tanpa fork subproses; IPC `untrusted_app` berjalan di kernel enforcing tanpa permissive**  
 Device uji: `RR8M50C0W8T` (Samsung Galaxy A50, GSI API 36)  
@@ -24,7 +24,7 @@ Prinsip utama: **ringan, cepat, rapi, dan jujur terhadap data**.
 - Hanya game terpasang yang ditampilkan.
 - Dua mode tampilan: carousel cover-flow (default) dan grid 2 kolom, bisa diganti
   lewat tombol di toolbar. Mode carousel punya dots dan swipe tanpa loop di ujung.
-- Tap card → halaman detail terpisah.
+- Tap card â†’ halaman detail terpisah.
 - Card berisi:
   - **artwork asli**: banner 1024x500 dari Play Store sebagai latar, ikon 512x512
     di tengah, plus warna dominan artwork sebagai tint gradient
@@ -55,8 +55,8 @@ Prinsip utama: **ringan, cepat, rapi, dan jujur terhadap data**.
   rata-rata terbaru turun lebih dari 8% dari sesi terbaik.
 - Render scale (eksperimental): Native / 900p / 720p, default Native.
 - Apply Profile dengan notifikasi:
-  - `✓ PROFILE APPLIED`
-  - `✕ APPLY FAILED`
+  - `âœ“ PROFILE APPLIED`
+  - `âœ• APPLY FAILED`
 
 ### 2.3 Overlay In-Game
 
@@ -64,10 +64,10 @@ Prinsip utama: **ringan, cepat, rapi, dan jujur terhadap data**.
 
 | Mode | Ukuran | Isi |
 |---|---|---|
-| OFF | 14 × 48 dp | grip bar cyan (tap target 48 dp) |
-| FPS (COMPACT) | 36 × 44 dp terlihat, 44 dp tap | angka FPS + label kecil `FPS` |
-| + TEMP (DETAIL) | 36 × 48 dp terlihat, 44 dp tap | FPS + suhu |
-| + GPU (FULL) | 36 × 54 dp terlihat, 44 dp tap | FPS + suhu + GPU clock |
+| OFF | 14 Ã— 48 dp | grip bar cyan (tap target 48 dp) |
+| FPS (COMPACT) | 36 Ã— 44 dp terlihat, 44 dp tap | angka FPS + label kecil `FPS` |
+| + TEMP (DETAIL) | 36 Ã— 48 dp terlihat, 44 dp tap | FPS + suhu |
+| + GPU (FULL) | 36 Ã— 54 dp terlihat, 44 dp tap | FPS + suhu + GPU clock |
 
 Detail perilaku:
 
@@ -77,14 +77,14 @@ Detail perilaku:
 - Rail status 2 dp di sisi dalam (menghadap layar) mengikuti warna FPS, dengan inset 9 dp dari atas dan bawah.
 - Sudut sisi dalam rounded 12 dp; konten selalu center (vertikal dan horizontal).
 - Teks bertingkat: angka FPS dominan, suhu dan GPU clock memakai `RelativeSizeSpan` yang lebih kecil.
-- Warna FPS: cyan ≥55, hijau ≥40, amber ≥25, merah <25; rail ikut warna yang sama.
-- Warna suhu: amber ≥78 °C, merah ≥85 °C; GPU clock abu-abu.
-- Drag bebas, lepas → snap ke sisi terdekat; posisi X/Y tersimpan.
+- Warna FPS: cyan â‰¥55, hijau â‰¥40, amber â‰¥25, merah <25; rail ikut warna yang sama.
+- Warna suhu: amber â‰¥78 Â°C, merah â‰¥85 Â°C; GPU clock abu-abu.
+- Drag bebas, lepas â†’ snap ke sisi terdekat; posisi X/Y tersimpan.
 - Posisi edge, Y, dan mode HUD disimpan per game: setiap game punya layout
   sendiri, dan game baru mewarisi layout global. Berganti game memulihkan
   layout masing-masing tanpa saling menimpa.
 - Tap vs drag dipisah touch slop dinamis (`max(12dp, getScaledTouchSlop())`), disertai press state (alpha 0.72 + scale 0.95).
-- Tap atau fling inward → side panel.
+- Tap atau fling inward â†’ side panel.
 
 **Side panel** (cockpit GameSpace, lebar 306 dp):
 
@@ -146,7 +146,7 @@ Integritas pengukuran FPS (diuji 2026-11-25):
 - Bacaan yang dipakai ulang membawa `age_ms`; hanya laporan dengan `age_ms = 0` yang masuk
   statistik sesi, jadi frame yang sama tidak dihitung dua kali.
 - Verifikasi device: 24 panggilan `fps` beruntun saat MLBB merender = 24/24 berisi angka,
-  12 segar + 12 cache, umur cache maksimum 149 ms, `total_frames` naik monoton 208 → 325.
+  12 segar + 12 cache, umur cache maksimum 149 ms, `total_frames` naik monoton 208 â†’ 325.
   Pengukuran 10 detik di luar daemon: 598 frame = 59,8 FPS; snapshot daemon saat itu 59,8
   sampai 60,4 FPS.
 
@@ -158,7 +158,7 @@ melaporkan game yang sama sekitar 2%.
 ### 2.5 Safety
 
 - Snapshot & restore stock config (termasuk `charging_enabled=1` saat rollback).
-- Thermal safety dengan hysteresis lebar (Warn 87 °C, kembali 82 °C, Crit 92 °C).
+- Thermal safety dengan hysteresis lebar (Warn 87 Â°C, kembali 82 Â°C, Crit 92 Â°C).
 - Keep-alive profil tiap 5 detik untuk menahan reset clock dari layanan Samsung.
 - Auto-hide overlay di luar game; deteksi keluar game instan saat pindah ke launcher / system UI (poll 250 ms, debounce 2).
 - Stale-daemon guard.
@@ -203,10 +203,10 @@ Sesi adalah unit yang dilaporkan console, bukan sekadar kumpulan tweak.
   `wm_size.journal` ditulis sebelum perintah, lalu dihapus setelah reset berhasil.
 - Reset terjadi di akhir sesi, saat daemon start, di `service.sh`, dan di `uninstall.sh`,
   jadi reboot atau crash tidak bisa meninggalkan layar dalam mode scaled.
-- Spike 2026-11-25 di Auto Chess: native 60,1 FPS / jank 2,0% / 71 °C; 720p 59,4 FPS /
-  jank 1,7% / 67 °C. Menu kena vsync cap, jadi selisih FPS di menu tidak membuktikan gain.
+- Spike 2026-11-25 di Auto Chess: native 60,1 FPS / jank 2,0% / 71 Â°C; 720p 59,4 FPS /
+  jank 1,7% / 67 Â°C. Menu kena vsync cap, jadi selisih FPS di menu tidak membuktikan gain.
 - Uji in-match MLBB (scene berjalan, `gpu_busy` valid): native 79,6% / 49,1 FPS,
-  720p 68,5% / 58,9 FPS, lalu native lagi 58,5% / 56,4 FPS pada 82,8-84,5 °C. Arahnya
+  720p 68,5% / 58,9 FPS, lalu native lagi 58,5% / 56,4 FPS pada 82,8-84,5 Â°C. Arahnya
   mendukung 720p, tetapi scene match berubah selama pengukuran, jadi ini indikasi dan
   bukan A/B terkontrol. Klaim resmi tetap: mekanisme terbukti, gain in-match belum
   dipisahkan dari variasi scene.
@@ -227,7 +227,7 @@ Semua angka di bawah diambil dari device, bukan estimasi.
 - **FPS beruntun**: 24 panggilan `fps` beruntun = 24/24 berisi angka, tanpa `null`, tanpa
   `0,0`; umur cache maksimum 149 ms.
 - **Sesi MLBB 168 detik** (binary final): rata-rata 50,6 FPS, 1% low 30,3, jank 3,1%,
-  suhu puncak 87 °C, 1 throttle event, 33 app tidur.
+  suhu puncak 87 Â°C, 1 throttle event, 33 app tidur.
 - **Smoke test**: 17/17 PASS, termasuk `fps live`, `p1 low <= fps`, journal tidur, dan
   game aktif tidak ikut ditidurkan.
 - **Unit test Rust**: 20 test dijalankan di A50 (`aarch64-linux-android`), 20 lulus.
@@ -255,7 +255,7 @@ Audit lengkap ada di `docs/COMMUNITY-COMPARISON.md`. Ringkasnya:
   `standard` dan `custom` yang tersedia.
 - `RenderThread` MLBB sudah di big core (`4-7`, mask `f0`), jadi affinity bukan gap.
 - Saat dingin `cpu4` max 2.314 GHz; thermal HAL menurunkannya ke 1.768-1.898 GHz saat
-  83-84 °C. Preset tidak melawan thermal.
+  83-84 Â°C. Preset tidak melawan thermal.
 - I/O dan VM stock sudah `cfq`, readahead 128, dirty 20/10; tidak ada knob baru.
 - Render scale di lobby MLBB: native 59,3 FPS vs 720p 59,0 FPS, keduanya kena vsync cap.
   Mekanisme dan HUD terbukti; in-match ada indikasi gain, tetapi belum A/B terkontrol.
@@ -270,14 +270,14 @@ dicatat sebagai kandidat v0.2, bukan ditambahkan diam-diam ke 0.1.0.
 
 ```text
 WebUI (module-src/webroot)
-        │ Unix socket IPC
-        ▼
+        â”‚ Unix socket IPC
+        â–¼
 Rust daemon (secretod)
-        │ snapshot JSON
-        ▼
+        â”‚ snapshot JSON
+        â–¼
 Android HUD app
-        │ WindowManager overlay
-        ▼
+        â”‚ WindowManager overlay
+        â–¼
 Edge handle + side panel
 ```
 
@@ -303,23 +303,23 @@ File penting:
 
 ## 4. Sinkronisasi Preset
 
-Alur WebUI → overlay:
+Alur WebUI â†’ overlay:
 
 ```text
 WebUI pilih preset
-→ set_game_profile <pkg> <preset>
-→ daemon simpan config
-→ snapshot.game_preset
-→ OverlayService.highlightPreset()
+â†’ set_game_profile <pkg> <preset>
+â†’ daemon simpan config
+â†’ snapshot.game_preset
+â†’ OverlayService.highlightPreset()
 ```
 
-Alur overlay → WebUI:
+Alur overlay â†’ WebUI:
 
 ```text
 Side panel pilih preset
-→ IpcClient.sendCommand("set_game_profile ...")
-→ daemon simpan config
-→ WebUI list_games membaca preset baru
+â†’ IpcClient.sendCommand("set_game_profile ...")
+â†’ daemon simpan config
+â†’ WebUI list_games membaca preset baru
 ```
 
 BBR dipertahankan saat ganti preset.
@@ -378,7 +378,7 @@ Belum termasuk fase ini:
 - [x] Capability probe terpisah (System tab)
 - [x] State machine overlay murni
 - [x] Quick action tambahan (Boost RAM, Notifs, Bypass CHG, No GOS)
-- [ ] A/B render scale terkontrol di dalam match (indikasi sudah ada: `gpu_busy` 79,6% → 68,5% dan 49,1 → 58,9 FPS, tetapi scene berubah selama sampel)
+- [ ] A/B render scale terkontrol di dalam match (indikasi sudah ada: `gpu_busy` 79,6% â†’ 68,5% dan 49,1 â†’ 58,9 FPS, tetapi scene berubah selama sampel)
 - [ ] Uji layout GSI pada 720p/900p untuk semua layar game, bukan hanya Auto Chess
 - [x] Audit proyek komunitas dan intervensi Game Mode resmi (lihat `docs/COMMUNITY-COMPARISON.md`)
 - [ ] Frame aware scheduling dengan target FPS per game (kandidat v0.2, sengaja tidak masuk 0.1.0)
@@ -398,19 +398,19 @@ Gunakan checklist ini setiap kali ada perubahan.
 
 ### 8.2 Saat implementasi
 
-- [ ] Perubahan WebUI → update dua copy:
+- [ ] Perubahan WebUI â†’ update dua copy:
   - `module-src/webroot`
   - `hud-app/assets/webroot`
-- [ ] Perubahan preset → pastikan 4 preset tetap ada.
-- [ ] Perubahan telemetry → tetap pakai `--` / `N/A`.
-- [ ] Perubahan overlay → cek handle ON/OFF.
-- [ ] Perubahan daemon → build harus tanpa error.
+- [ ] Perubahan preset â†’ pastikan 4 preset tetap ada.
+- [ ] Perubahan telemetry â†’ tetap pakai `--` / `N/A`.
+- [ ] Perubahan overlay â†’ cek handle ON/OFF.
+- [ ] Perubahan daemon â†’ build harus tanpa error.
 
 ### 8.3 Setelah implementasi
 
 - [ ] `deploy-device.ps1` sukses.
 - [ ] Cek snapshot device.
-- [ ] Cek preset WebUI ↔ side panel dua arah.
+- [ ] Cek preset WebUI â†” side panel dua arah.
 - [ ] Cek BBR tetap ON saat ganti preset.
 - [ ] Cek overlay di game.
 - [ ] Cek WebUI via CDP / screenshot.
@@ -428,8 +428,8 @@ Gunakan checklist ini setiap kali ada perubahan.
 Perubahan (app manager):
 - Tambah 2 tab baru: `SessionScreen` (telemetri live FPS/suhu/GPU/baterai, guard
   Game DND + bypass charging, ping 1.1.1.1) dan `PolicyScreen` (histeresis termal
-  40–95 °C, Samsung GOS, kernel governor/swappiness, jalur pemulihan). Semua dari
-  IPC `snapshot`/`gos_status` — data nyata, tidak ada nilai pura-pura.
+  40â€“95 Â°C, Samsung GOS, kernel governor/swappiness, jalur pemulihan). Semua dari
+  IPC `snapshot`/`gos_status` â€” data nyata, tidak ada nilai pura-pura.
 - Cover flow jadi flat: hapus `rotationY` + `cameraDistance` (perspektif 3D berat
   di Mali-G72 A50), hapus `blur` ambient glow, hapus shadow kartu, ikon cover
   128 px dimuat off-main-thread (`produceState` + `Dispatchers.IO`).
@@ -438,8 +438,8 @@ Perubahan (app manager):
 
 Perubahan (daemon `secretod`):
 - Cache `has_samsung_gos` (60 dtk) + `read_net` (2 dtk) supaya loop snapshot
-  tidak lagi fork `pm`/`ip`/`tc` ~13×/detik.
-- File writer snapshot 250 ms → 1000 ms (cukup untuk WebUI legacy).
+  tidak lagi fork `pm`/`ip`/`tc` ~13Ã—/detik.
+- File writer snapshot 250 ms â†’ 1000 ms (cukup untuk WebUI legacy).
 
 Testing:
 - build: `:app:assembleDebug` + `cargo build --release --target aarch64-linux-android` OK.
@@ -455,7 +455,7 @@ Perubahan:
   toolchain CLI: JDK 21 Temurin + Gradle 8.12 di gamespace-research/tools.
 - Semua kelas Java lama di-port utuh; `MainActivity` lama menjadi
   `LegacyWebViewActivity`; `MainActivity.kt` Compose baru = launcher.
-- SigningConfig memakai `hud-app/debug.keystore` — install -r di atas
+- SigningConfig memakai `hud-app/debug.keystore` â€” install -r di atas
   priv-app tidak ditolak signature.
 - Layar skeleton: status daemon via IPC `probe` + pintu konsol legacy.
 
@@ -469,13 +469,13 @@ Testing:
 `fix: tick daemon tahan panic + lock anti-poison`
 
 Perubahan:
-- Loop daemon adalah thread di proses yang sama dengan handler IPC — panic
+- Loop daemon adalah thread di proses yang sama dengan handler IPC â€” panic
   yang tidak tertangkap membunuh loop sementara watchdog tetap melihat pid
-  hidup → daemon mati diam-diam dan preset bisa nyangkut sampai reboot.
+  hidup â†’ daemon mati diam-diam dan preset bisa nyangkut sampai reboot.
 - `tick()` kini dibungkus `catch_unwind`: panic dicatat, tick dilewati, loop
   tetap hidup.
 - 6 `unwrap()` lock (detector/Paused/game_sink) diganti
-  `unwrap_or_else(into_inner)` — lock ter-poison pulih, tidak menjatuhkan
+  `unwrap_or_else(into_inner)` â€” lock ter-poison pulih, tidak menjatuhkan
   thread.
 
 Testing:
@@ -490,7 +490,7 @@ Perubahan:
   1 s); `dumpsys SurfaceFlinger --list` (spawn berat) hanya tiap keep-alive
   ke-4 (~20 s), bukan tiap 5 s.
 - Blob stats eksperimen HUD (`hud_stats.json`) hanya ditulis saat flag
-  eksperimen aktif — tidak ada lagi file yatim saat eksperimen di-shelve.
+  eksperimen aktif â€” tidak ada lagi file yatim saat eksperimen di-shelve.
 - `hud.rs`: tambah `enabled()`; `priority.rs`: `pids_of` jadi pub.
 - Hapus drawable yatim: `bg_bubble.xml`, `bg_metric_card.xml`.
 - Build daemon: **nol warning** (termasuk warning dead_code lama yang hilang
@@ -509,10 +509,10 @@ Perubahan:
 - Kode `inproc-hud/` + `hud.rs` + IPC `hud_inproc` tetap di repo
   (eksperimen terdokumentasi; bisa dipasang manual bila dibutuhkan).
 - Alasan: MLBB render Vulkan (hook GL tidak kena frame), risiko anticheat,
-  dan pelajaran deployment — zygisk .so dipetakan zygote sejak boot;
+  dan pelajaran deployment â€” zygisk .so dipetakan zygote sejak boot;
   menimpa in-place dengan `cp` membuat semua app crash hingga reboot.
 - Verifikasi: inject terbukti jalan di proses com.secreto.space & MLBB
-  (match + eglSwapBuffers hooked), bridge daemon→hud_stats.json bekerja
+  (match + eglSwapBuffers hooked), bridge daemonâ†’hud_stats.json bekerja
   (fps 8.3 saat lobby loading). Side panel + FPS overlay tetap jalan
   in-game (terlihat di screenshot MLBB).
 
@@ -521,7 +521,7 @@ Perubahan:
 `feat: tombol KernelSU access + perapian daemon`
 
 Perubahan:
-- WebUI tab System: panel "KernelSU access" — tombol request root yang
+- WebUI tab System: panel "KernelSU access" â€” tombol request root yang
   menjalankan `su -c id` dari UID app lewat bridge (`requestRoot()`).
   Dialog Superuser KernelSU muncul sekali; setelah diizinkan app terdaftar
   di daftar Superuser. Badge GRANTED/NOT GRANTED + status line.
@@ -532,7 +532,7 @@ Perubahan:
 
 Testing:
 - build daemon + APK + ZIP ok; deploy device: daemon PID baru, APK
-  "Success", `hud_inproc` → targets [com.mobile.legends].
+  "Success", `hud_inproc` â†’ targets [com.mobile.legends].
 
 ### `hud-inproc-powercfg` - 2026-11-27
 
@@ -572,7 +572,7 @@ Testing:
 
 `feat: remap preset agar sesuai nama + batas aman termal Exynos 9610`
 
-Sebelumnya preset hanya menaikkan min clock; ECO tidak hemat, PERFORMANCE≈ESPORTS (CPU sama). Sekarang:
+Sebelumnya preset hanya menaikkan min clock; ECO tidak hemat, PERFORMANCEâ‰ˆESPORTS (CPU sama). Sekarang:
 
 | Preset | GPU gov/min | CPU0 gov/min/max | CPU4 gov/min/max |
 |---|---|---|---|
@@ -582,13 +582,13 @@ Sebelumnya preset hanya menaikkan min clock; ECO tidak hemat, PERFORMANCE≈ESPO
 | ESPORTS | Booster 683M | **performance** 1534M/1638M | **performance** 1768M/1898M |
 
 Batas aman (dari kernel source `topser9/kernel_samsung_universal9610`):
-- BIG cluster (A73) **tidak dikunci ke max 2314 MHz** — itu titik overheat (device sudah 81C di Balanced). ESPORTS di-cap 1898 MHz, tetap di bawah puncak.
+- BIG cluster (A73) **tidak dikunci ke max 2314 MHz** â€” itu titik overheat (device sudah 81C di Balanced). ESPORTS di-cap 1898 MHz, tetap di bawah puncak.
 - GPU ditahan di 683 MHz (level 4, sebelum thermal throttle 764).
-- Tambah tulis/restore CPU governor + scaling_max_freq (sebelumnya hanya min), plus clamp ke ceiling termal yang aktif. Hasil: preset TIDAK akan memaksa clock naik saat thermal throttling aktif — ini yang mencegah freeze/reboot.
+- Tambah tulis/restore CPU governor + scaling_max_freq (sebelumnya hanya min), plus clamp ke ceiling termal yang aktif. Hasil: preset TIDAK akan memaksa clock naik saat thermal throttling aktif â€” ini yang mencegah freeze/reboot.
 
 Testing device (Auto Chess):
 - PERFORMANCE ter-apply benar (GPU 572M, CPU 1118M/1664M).
-- ESPORTS `apply_preset` mengembalikan `fail` saat device panas (BIG cluster di-throttle ke 1248-1508M) — safety menolak naikkan clock. Ini bukti proteksi bekerja.
+- ESPORTS `apply_preset` mengembalikan `fail` saat device panas (BIG cluster di-throttle ke 1248-1508M) â€” safety menolak naikkan clock. Ini bukti proteksi bekerja.
 - Restore-on-exit: scaling_max_freq kembali ke 2314M setelah keluar game.
 
 ### `record-audio-investigation` - 2026-11-27
@@ -600,9 +600,9 @@ Upaya menambahkan suara game ke rekaman (MediaProjection + AudioPlaybackCapture)
 1. **Token MediaProjection sekali pakai (Android 14+).** Error nyata: `SecurityException: Don't re-use the resultData to retrieve the same projection instance`. Setiap rekaman wajib consent baru -> wajib activity -> game ter-background/keluar. Token tidak bisa di-cache.
 2. **RAM device kepepet saat game berat jalan.** `lowmemorykiller` membunuh proses rekaman (`low watermark is breached`) saat `MemFree` ~45-58 MB dari 3,6 GB. Bahkan setelah rekaman dipisah ke proses `:recorder`, prosesnya tetap di-kill OOM.
 
-Keputusan: rekaman kembali ke daemon `screenrecord` (instan, tanpa dialog, stabil, **tanpa suara** — keterbatasan biner `screenrecord`). Kode audio (ScreenRecorder/RecorderService/RecordConsentActivity + root grant PROJECT_MEDIA/CAPTURE_AUDIO_OUTPUT) direvert; tetap tersedia di riwayat git jika device dengan RAM lebih besar dipakai.
+Keputusan: rekaman kembali ke daemon `screenrecord` (instan, tanpa dialog, stabil, **tanpa suara** â€” keterbatasan biner `screenrecord`). Kode audio (ScreenRecorder/RecorderService/RecordConsentActivity + root grant PROJECT_MEDIA/CAPTURE_AUDIO_OUTPUT) direvert; tetap tersedia di riwayat git jika device dengan RAM lebih besar dipakai.
 
-Referensi riset: Screen-Recorder 178★ (Shizuku/root: `appops PROJECT_MEDIA allow` + `pm grant CAPTURE_AUDIO_OUTPUT`), OpenRecorder 39★, ROR, RecCore, FluxRecorder, plus pola Game Space OEM China.
+Referensi riset: Screen-Recorder 178â˜… (Shizuku/root: `appops PROJECT_MEDIA allow` + `pm grant CAPTURE_AUDIO_OUTPUT`), OpenRecorder 39â˜…, ROR, RecCore, FluxRecorder, plus pola Game Space OEM China.
 
 ### `record-zombie-fix` - 2026-11-27
 
@@ -625,7 +625,7 @@ Perubahan:
 Testing:
 - build: daemon tanpa warning, APK sukses (`build-hud-apk.ps1`).
 - device: APK di-install ke `192.168.1.3:5555`; WebUI tab Session diverifikasi tidak ada panel capture; side panel tombol capture masih tersedia.
-- IPC verifikasi: `screenshot` → `{"status":"ok","path":"/sdcard/Pictures/Secreto Space/..."}`; `record_start`/`record_stop` → file `.mp4` tersimpan di `/sdcard/Movies/Secreto Space/`.
+- IPC verifikasi: `screenshot` â†’ `{"status":"ok","path":"/sdcard/Pictures/Secreto Space/..."}`; `record_start`/`record_stop` â†’ file `.mp4` tersimpan di `/sdcard/Movies/Secreto Space/`.
 
 ### `sidepanel-instant-hide` - 2026-11-25
 
@@ -712,7 +712,7 @@ Testing:
   - Guard `ro.product.device=a50` juga ada di binary daemon.
   - Copy Indonesia di UI disapu ke English, termasuk `(referensi)` menjadi `(reference)`.
 - **Floating monitor (redesign)**: permukaan terlihat 36 dp dengan window sentuh 44 dp,
-  DETAIL 36 × 48 dp, FULL 36 × 54 dp. Sisa 8 dp di sisi dalam transparan tetapi tetap
+  DETAIL 36 Ã— 48 dp, FULL 36 Ã— 54 dp. Sisa 8 dp di sisi dalam transparan tetapi tetap
   bisa disentuh. Border cyan penuh diganti gradient gelap, hairline 1 dp, dan rail status
   2 dp di sisi dalam yang mengikuti warna FPS. COMPACT kini memberi label kecil `FPS`, dan
   suhu/GPU memakai ukuran relatif supaya hierarki teks lebih rapi.
@@ -788,7 +788,7 @@ Testing:
     tidak diperlukan.
   - Carousel 3D cover flow upgrade: kartu lebih besar (200x268px) dengan
     perspective 1000px, telescoping position (unit pertama full spacing,
-    sisanya 55% spacing), rotateY clamped ke ±52deg, translateZ depth
+    sisanya 55% spacing), rotateY clamped ke Â±52deg, translateZ depth
     (max 3 unit x 60px), dan scale 8% per unit. Drag mengikuti jari 1:1
     (transition disabled saat drag), snap-back dengan spring easing
     cubic-bezier(0.22, 1, 0.36, 1) 0.5s. Velocity-based flick: swipe cepat
@@ -869,10 +869,10 @@ Testing:
   - Game Mode `performance` ditolak MLBB (`performance not supported`); hanya `standard`
     dan `custom` yang tersedia.
   - Affinity tidak diubah: `RenderThread` sudah `Cpus_allowed_list: 4-7` dengan mask `f0`.
-  - Thermal HAL menurunkan `cpu4` max dari 2.314 GHz ke 1.768-1.898 GHz saat 83-84 °C.
+  - Thermal HAL menurunkan `cpu4` max dari 2.314 GHz ke 1.768-1.898 GHz saat 83-84 Â°C.
     Preset hanya menulis `scaling_min_freq`, jadi thermal tetap menjadi pengaman.
   - I/O stock sudah `cfq`, readahead 128, dirty 20/10; tidak ada knob baru.
-  - Render scale in-match: `gpu_busy` 79,6% → 68,5%, FPS 49,1 → 58,9, tetapi scene berubah
+  - Render scale in-match: `gpu_busy` 79,6% â†’ 68,5%, FPS 49,1 â†’ 58,9, tetapi scene berubah
     selama sampel. Dicatat sebagai indikasi, bukan A/B terkontrol. Bubble HUD tetap utuh
     di 720p (`frame=[1444,188][1560,304]`).
 
@@ -917,7 +917,7 @@ Testing:
   - Sekarang keempat tombol preset dan tombol Apply boost dinonaktifkan kalau
     `game_pkg` kosong, dan muncul catatan `Select a game first to change its preset
     or apply a boost.` Tombol tetap 44 px saat aktif.
-  - Perubahan hanya WebUI, daemon tidak disentuh. Verifikasi device: idle → 4/4 preset
+  - Perubahan hanya WebUI, daemon tidak disentuh. Verifikasi device: idle â†’ 4/4 preset
     dan Apply boost disabled; tap sungguhan lewat CDP tidak mengubah `game_profiles.json`
     dan tidak mengubah label tombol.
 
@@ -931,7 +931,7 @@ Perubahan:
 
 - **FPS**: TimeStats di-enable otomatis; layer basi dideteksi (2 poll tanpa frame) lalu `-clear` + `-enable` ulang; fallback `averageFPS` dihapus supaya tidak ada lagi angka 60 palsu; P1 low dihitung dari histogram window berjalan dan di-clamp supaya tidak melebihi FPS.
 - **Preset**: keep-alive setiap 5 detik, hanya menulis kalau nilai benar-benar drift. Clock tidak lagi balik ke stock karena reset Samsung. Perubahan preset dari WebUI/panel ikut terbaca tanpa restart game.
-- **Thermal**: ambang Warn 87 °C, kembali ke Game di 82 °C, Crit 92 °C. Extras (swappiness, DND, renice, BBR) hanya dijalankan sekali per sesi game, bukan setiap transisi suhu.
+- **Thermal**: ambang Warn 87 Â°C, kembali ke Game di 82 Â°C, Crit 92 Â°C. Extras (swappiness, DND, renice, BBR) hanya dijalankan sekali per sesi game, bukan setiap transisi suhu.
 - **Apply**: min freq di-clamp ke `scaling_max_freq` yang sedang aktif (thermal cap), dan kegagalan satu write tidak lagi rollback ke stock; keep-alive yang retry.
 - **Telemetry**: `read_u32` sekarang mem-parse nilai berakhiran `%` (mis. `gpu_busy` 78%) supaya `busy_pct` tidak lagi 0.
 - **HUD watchdog**: kalau proses overlay mati (install APK / LMK), daemon menyalakan ulang foreground service dan menulis `oom_score_adj=-800`. Watchdog juga memeriksa layer overlay di SurfaceFlinger, jadi service yang hidup tanpa window tetap di-restart.
@@ -972,7 +972,7 @@ saat keluar game: governor Interactive / 260 MHz, swappiness 130,
 BBR westwood, heads-up kembali aktif (restore_all bekerja)
 `
 
-Catatan: thermal HAL Samsung tetap membatasi CPU big ke ~1.77-1.98 GHz saat 80-82 °C, jadi battle berat belum 60 stabil penuh.
+Catatan: thermal HAL Samsung tetap membatasi CPU big ke ~1.77-1.98 GHz saat 80-82 Â°C, jadi battle berat belum 60 stabil penuh.
 
 ---
 
@@ -984,7 +984,7 @@ feat: seamless edge monitor, cockpit panel and SurfaceFlinger FPS
 
 Perubahan:
 
-- **Floating monitor**: 4 mode dengan ukuran baru (OFF 14×48, FPS 44×44, +TEMP 46×48, +GPU 48×62 dp), semua memenuhi tap target minimal 44 dp.
+- **Floating monitor**: 4 mode dengan ukuran baru (OFF 14Ã—48, FPS 44Ã—44, +TEMP 46Ã—48, +GPU 48Ã—62 dp), semua memenuhi tap target minimal 44 dp.
 - **Seamless bezel docking**: `bg_edge_handle.xml` dan `bg_edge_handle_left.xml` memakai layer-list inset negatif `-3dp`; stroke luar tidak terlihat dan sudut dalam rounded 10 dp. Grip bar baru `bg_handle_grip.xml`.
 - **Konten simetris**: `view_bubble` jadi vertikal + `gravity=center`, `txt_bubble_fps` center + `maxLines=3`, jadi mode DETAIL dan FULL tidak terpotong.
 - **Warna dinamis**: FPS cyan/hijau/amber/merah, suhu amber/merah, GPU abu-abu, memakai `SpannableStringBuilder`.
@@ -1268,8 +1268,8 @@ Dua kegagalan lama ternyata bug test, bukan bug daemon:
 | Retry storm | 0 baris `re-apply` |
 | Smoke test | **20/20 PASS** setelah reboot dengan MLBB terbuka |
 
-Catatan termal: pada 80-86 °C platform memang menahan `cpu4` max di 1.664-1.976 GHz.
-Daemon mencatat clamp sekali per perubahan state, tidak melawan; setelah dingin (68 °C)
+Catatan termal: pada 80-86 Â°C platform memang menahan `cpu4` max di 1.664-1.976 GHz.
+Daemon mencatat clamp sekali per perubahan state, tidak melawan; setelah dingin (68 Â°C)
 platform sendiri mengembalikan 2314000.
 
 ### 15.6 Artefak
@@ -1308,18 +1308,18 @@ Daemon tidak lagi `fork` + `dumpsys` tiap detik.
 
 ### 16.3 Prediktor thermal berhenti berflap
 
-Akar masalah: early-WARN dipicu di 80 °C, tetapi state `Warn` langsung kembali ke
-`Game` saat suhu ≤82 °C. Sesi 51 detik mengalami transisi `Game ↔ Warn` tiap tick dan
-re-apply profil berulang — ini yang sebenarnya merusak metrik, bukan game-nya.
+Akar masalah: early-WARN dipicu di 80 Â°C, tetapi state `Warn` langsung kembali ke
+`Game` saat suhu â‰¤82 Â°C. Sesi 51 detik mengalami transisi `Game â†” Warn` tiap tick dan
+re-apply profil berulang â€” ini yang sebenarnya merusak metrik, bukan game-nya.
 
 Perbaikan:
 
-- latch histeresis Schmitt: menyala saat forecast ≥80 °C, mati hanya saat ≤77 °C;
-- forecast di-clamp ke 95 °C (dulu sempat tercatat 159 °C dari gradien bising);
+- latch histeresis Schmitt: menyala saat forecast â‰¥80 Â°C, mati hanya saat â‰¤77 Â°C;
+- forecast di-clamp ke 95 Â°C (dulu sempat tercatat 159 Â°C dari gradien bising);
 - log hanya pada rising edge;
 - state `Warn` baru kembali ke `Game` kalau suhu **dan** prediksi sudah dingin.
 
-| Metrik · sesi MLBB | Sebelum | Sesudah |
+| Metrik Â· sesi MLBB | Sebelum | Sesudah |
 |---|---|---|
 | rata-rata FPS | 27,4 | 58,6 |
 | 1% low | 1,8 fps | 30,3 fps |
@@ -1330,15 +1330,15 @@ Perbaikan:
 
 Sebelumnya 34 aplikasi di-force-stop termasuk Authenticator, WhatsApp dan ShopeePay.
 `apps.rs` kini men-seed whitelist sekali saja (marker `sleep_whitelist.seeded`) berisi
-OTP/chat/payment dan layanan platform. Kandidat turun **34 → 27**. Whitelist tetap
+OTP/chat/payment dan layanan platform. Kandidat turun **34 â†’ 27**. Whitelist tetap
 bisa diedit dari console; marker mencegah default menimpa pilihan user kemudian.
 
 ### 16.5 Console sebagai permukaan kontrol sesi
 
-Tombol Export berada di console, tetapi membuka console dulu mengakhiri sesi — jadi
+Tombol Export berada di console, tetapi membuka console dulu mengakhiri sesi â€” jadi
 tombol itu mustahil dipakai. Daemon kini mengecualikan `com.secreto.space` dari deteksi
 keluar game, menjaga pause setelah `End session`, dan `session_start` menghapus pause
-lama. Alur `game → console → Export → End` sekarang berfungsi dan tidak restart.
+lama. Alur `game â†’ console â†’ Export â†’ End` sekarang berfungsi dan tidak restart.
 
 ### 16.6 Bug yang ketemu karena test benar-benar dijalankan
 
@@ -1353,18 +1353,18 @@ folder export. Sekarang titik hanya dipertahankan di antara karakter nama.
 |---|---|
 | Unit test di perangkat | **42/42 PASS** |
 | `test-recorder.ps1` | **18/18 PASS** (export 37 sampel, segmen 7 dtk dibuang, `kill -9` pulih dengan preset) |
-| `test-retention.ps1` | 35 file → 30; 35 × 900 KB → 23 file / 20.703.105 byte (≤20 MiB) |
-| WebView asli (CDP) | tombol **Export now** → `Exported 43 samples`, 0 error JS |
+| `test-retention.ps1` | 35 file â†’ 30; 35 Ã— 900 KB â†’ 23 file / 20.703.105 byte (â‰¤20 MiB) |
+| WebView asli (CDP) | tombol **Export now** â†’ `Exported 43 samples`, 0 error JS |
 | Binder | `native:true`, `code:32`, `sdk:36` |
 | SELinux | `Enforcing`, 0 AVC denial untuk `secreto` |
 | Smoke test | **PASS** (state IDLE, modul 0.1.1, 0 keepalive error) |
 
 ### 16.8 Artefak & Git
 
-- `secretod` 733.712 byte, SHA256 `47687762…F031C`.
+- `secretod` 733.712 byte, SHA256 `47687762â€¦F031C`.
 - `SecretoSpace.apk` 116.855 byte.
-- `SecretoSpace-v0.1.1-A50.zip` 682.373 byte, SHA256 `295750D8…E41A`.
-- Commit `d1cd4f1`, `a7ca443`, `d62c478`, `784492a` — semua sudah di-push ke
+- `SecretoSpace-v0.1.1-A50.zip` 682.373 byte, SHA256 `295750D8â€¦E41A`.
+- Commit `d1cd4f1`, `a7ca443`, `d62c478`, `784492a` â€” semua sudah di-push ke
   `origin/feat/manager-game-space`.
 
 ## 17. Rilis 0.1.1 (lanjutan, 2026-12-04, AstralOptimization & floor GPU)
@@ -1427,11 +1427,11 @@ Perbaikan:
 ### 17.3 Predictor thermal berhenti memicu WARN terlalu dini
 
 Log lama berisi 195 pasang transisi `Game <-> Warn` dalam sehari, semuanya prediktif
-(di bawah 87 °C), mayoritas pada 68-74 °C, dengan burst 2-3 detik. Penyebabnya:
+(di bawah 87 Â°C), mayoritas pada 68-74 Â°C, dengan burst 2-3 detik. Penyebabnya:
 menurunkan clock mendinginkan SoC, forecast langsung turun, latch lepas, lalu naik lagi.
 
 Perbaikan di `thermal.rs`:
-- `PREDICT_ARM_TEMP = 74 °C`: forecast tidak boleh memulai throttle saat suhu masih
+- `PREDICT_ARM_TEMP = 74 Â°C`: forecast tidak boleh memulai throttle saat suhu masih
   jauh di bawah ambang reaktif.
 - `PREDICT_DWELL_MS = 20 detik`: setelah latch menyala, WARN ditahan minimal 20 detik
   agar penurunan clock tidak langsung membatalkan forecast-nya sendiri.
@@ -1594,9 +1594,9 @@ Mockup `game_space_pixel_os_game_launcher_cover.html` dipindah ke `docs/`.
 
 | Artefak | Ukuran | SHA256 |
 |---|---|---|
-| ZIP | 684.897 B | `de1dea38…7dec7f3a` |
-| Daemon | 734.032 B | `20f5bf4b…cb5d295` |
-| APK priv-app | 116.857 B | `5f4eb5aa…01e03ee` |
+| ZIP | 684.897 B | `de1dea38â€¦7dec7f3a` |
+| Daemon | 734.032 B | `20f5bf4bâ€¦cb5d295` |
+| APK priv-app | 116.857 B | `5f4eb5aaâ€¦01e03ee` |
 
 Detail rilis: `docs/RELEASE-0.1.2.md`.
 
@@ -1672,7 +1672,7 @@ dipulihkan dari arsip; state akhir diverifikasi dengan smoke test.
 |---|---|
 | Unit test Rust di A50 | **48/48 PASS** |
 | `session_export` via socket | 1 baris, 421 B, JSON valid |
-| View export 13.47 | Game/Preset/Duration 76 s/Avg FPS 40.8/Samples 69/Max temp 83 °C |
+| View export 13.47 | Game/Preset/Duration 76 s/Avg FPS 40.8/Samples 69/Max temp 83 Â°C |
 | View export 13.37 | Duration 94 s/Avg FPS 45/Samples 87 |
 | Copy export | tombol `Copied!`, tanpa alert |
 | Smoke test | **PASS** (module v0.1.7, APK 1007, webroot/APK/daemon match, 0 keepalive error) |
@@ -1748,3 +1748,41 @@ the line-based IPC`) dan di-push ke `origin/feat/manager-game-space`.
 Phase 1 sengaja read-only: tidak ada penulisan sysfs/settings/config
 modul lain. Arbitrase `YIELD` dan drift guard masuk Phase 2. Desain lengkap:
 `docs/MODULE-HARMONY.md`.
+
+---
+
+## 23. Module Harmony Phase 2 (2026-12-16, arbitrase + drift guard)
+
+### 23.1 Perubahan
+
+- secretod/src/harmony.rs: API get_mode, set_mode, plan,
+  policy_allows, 
+ote_write, check_drift, 	ick, pply_summary;
+  struct HarmonyPlan, PlanDomain, PlanAction, DriftEvent,
+  HarmonyApplyResult; journal /data/adb/secreto_space/harmony_journal.jsonl
+  (maks. 500 baris). 11 unit test baru (total 19 di harmony.rs).
+- secretod/src/main.rs: IPC harmony_get_mode, harmony_set_mode <mode>,
+  harmony_plan, harmony_apply.
+- secretod/src/daemon.rs: harmony_apply_allowed() + apply_profile_gated()
+  dipakai untuk Game/WARN apply dan keep-alive; harmony::tick() di loop.
+  Saat mode ead_only atau domain YIELD, daemon tidak menulis
+  CPU/GPU knob dan mencatat alasan di log.
+- WebUI: mode selector (coexist/secreto_first/ead_only),
+  Preview plan, Apply plan, status apply; disinkron ke hud-app/assets/webroot.
+
+### 23.2 Verifikasi
+
+- Unit test Rust di HP: **67/67 PASS** (56 Phase 1 + 11 Phase 2).
+- smoke-test.ps1: PASS.
+- IPC live: harmony_get_mode -> coexist; harmony_set_mode read_only
+  -> ok; harmony_plan mode ead_only -> semua domain skip;
+  harmony_apply mode ead_only -> pplied=[], semua masuk skipped;
+  harmony_set_mode coexist -> ok; mode invalid -> error. Mode akhir: coexist.
+- Snapshot: daemon_state=IDLE, 12 modul, 5 conflict (sama seperti Phase 1).
+
+### 23.3 Batas
+
+harmony_apply masih bersifat laporan (report-only): tulis knob nyata
+dilakukan jalur apply_profile existing yang sudah digate policy.
+Drift guard bersifat advisory (jurnal + event), belum auto-restore atau
+auto-yield permanen. Sinkronisasi preset Encore/AstralOpt masuk Phase 3.

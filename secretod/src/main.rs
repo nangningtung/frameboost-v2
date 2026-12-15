@@ -487,6 +487,17 @@ fn handle_client(
         serde_json::to_string(&crate::harmony::cached(crate::harmony::CACHE_TTL)).unwrap_or_default()
     } else if req == "modules_scan" {
         serde_json::to_string(&crate::harmony::scan_fresh()).unwrap_or_default()
+    } else if req == "harmony_get_mode" {
+        format!(r#"{{"status":"ok","mode":"{}"}}"#, crate::harmony::get_mode())
+    } else if let Some(mode) = req.strip_prefix("harmony_set_mode ") {
+        match crate::harmony::set_mode(mode.trim()) {
+            Ok(_) => format!(r#"{{"status":"ok","mode":"{}"}}"#, mode.trim()),
+            Err(e) => format!(r#"{{"status":"error","message":"{}"}}"#, e),
+        }
+    } else if req == "harmony_plan" {
+        serde_json::to_string(&crate::harmony::plan()).unwrap_or_default()
+    } else if req == "harmony_apply" {
+        serde_json::to_string(&crate::harmony::apply_summary()).unwrap_or_default()
     } else if req == "list_games" {
         let list = detector.read().unwrap().list_all_games();
         serde_json::to_string(&list).unwrap_or_default()

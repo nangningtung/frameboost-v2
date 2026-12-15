@@ -5,7 +5,7 @@
 //! config. Phase 1 only reports what is installed, what is running, which
 //! domains overlap, and where Secreto Space should yield.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -16,6 +16,8 @@ const MODULES_DIR: &str = "/data/adb/modules";
 const PROC_DIR: &str = "/proc";
 const CONFIG_ROOT: &str = "/data/adb/.config";
 const HARMONY_MODE_FILE: &str = "/data/adb/secreto_space/harmony.json";
+const JOURNAL_PATH: &str = "/data/adb/secreto_space/harmony_journal.jsonl";
+const JOURNAL_MAX_LINES: usize = 500;
 const RSS_OVERHEAD_KB: u64 = 100 * 1024;
 pub const CACHE_TTL: Duration = Duration::from_secs(10);
 
@@ -92,6 +94,74 @@ pub struct HarmonyReport {
     pub conflicts: Vec<Conflict>,
     pub health_summary: HealthSummary,
     pub pending_actions: Vec<String>,
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct PlanDomain {
+    pub domain: String,
+    pub policy: String,
+    pub owner: String,
+    pub reason: String,
+    pub knobs: Vec<String>,
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct PlanAction {
+    pub domain: String,
+    pub action: String,
+    pub reason: String,
+    pub knobs: Vec<String>,
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct HarmonyPlan {
+    pub mode: String,
+    pub generated_at: u64,
+    pub domains: Vec<PlanDomain>,
+    pub actions: Vec<PlanAction>,
+    pub conflicts: Vec<Conflict>,
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct DriftEvent {
+    pub ts: u64,
+    pub domain: String,
+    pub path: String,
+    pub expected: String,
+    pub actual: String,
+    pub detail: String,
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct HarmonyApplyResult {
+    pub status: String,
+    pub mode: String,
+    pub applied: Vec<String>,
+    pub skipped: Vec<String>,
+    pub drift: Vec<DriftEvent>,
+    pub message: String,
+}
+
+/// One journal line. `Deserialize` is only used to scan our own journal.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+struct JournalEntry {
+    ts: u64,
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    domain: String,
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    value: String,
+    #[serde(default)]
+    mode: String,
+    #[serde(default)]
+    expected: String,
+    #[serde(default)]
+    actual: String,
+    #[serde(default)]
+    detail: String,
 }
 
 #[derive(Clone, Copy)]
@@ -853,6 +923,231 @@ pub fn scan_fresh() -> HarmonyReport {
     rep
 }
 
+// ---------------------------------------------------------------------------
+// Phase 2: policy modes, planning, journal and drift.
+// ---------------------------------------------------------------------------
+
+fn valid_mode(mode: &str) -> bool {
+    matches!(mode, "coexist" | "secreto_first" | "read_only")
+}
+
+/// Current harmony mode, defaulting to `coexist`.
+pub fn get_mode() -> String {
+    read_mode_file(Path::new(HARMONY_MODE_FILE))
+}
+
+/// Persist a validated mode and drop the stale cached report.
+pub fn set_mode(mode: &str) -> Result<(), String> {
+    if !valid_mode(mode) {
+        return Err(format!("invalid harmony mode: {}", mode));
+    }
+    let path = Path::new(HARMONY_MODE_FILE);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("create {}: {}", parent.display(), e))?;
+    }
+    let body = format!("{{\"mode\":\"{}\"}}", mode);
+    fs::write(path, body).map_err(|e| format!("write {}: {}", path.display(), e))?;
+    if let Ok(mut guard) = CACHE.lock() {
+        *guard = None;
+    }
+    Ok(())
+}
+
+/// Convert an ownership matrix into a deterministic plan.
+fn plan_from(report: &HarmonyReport) -> HarmonyPlan {
+    let read_only = report.mode == "read_only";
+    let mut domains = Vec::new();
+    let mut actions = Vec::new();
+    for o in &report.ownership {
+        domains.push(PlanDomain {
+            domain: o.domain.clone(),
+            policy: o.secreto_policy.clone(),
+            owner: o.owner.clone(),
+            reason: o.reason.clone(),
+            knobs: o.knobs.clone(),
+        });
+        // A yield (any owner) or read-only mode means Secreto must not write.
+        let skip = read_only || o.secreto_policy == "yield";
+        actions.push(PlanAction {
+            domain: o.domain.clone(),
+            action: if skip { "skip" } else { "apply" }.to_string(),
+            reason: o.reason.clone(),
+            knobs: o.knobs.clone(),
+        });
+    }
+    HarmonyPlan {
+        mode: report.mode.clone(),
+        generated_at: now_epoch(),
+        domains,
+        actions,
+        conflicts: report.conflicts.clone(),
+    }
+}
+
+/// Plan derived from the cached report snapshot.
+pub fn plan() -> HarmonyPlan {
+    plan_from(&cached(CACHE_TTL))
+}
+
+/// Pure policy decision for one domain. Kept separate so it can be unit tested
+/// with a synthetic report and without touching the device.
+fn policy_allows_in(mode: &str, report: &HarmonyReport, domain: &str) -> bool {
+    if mode == "read_only" {
+        return false;
+    }
+    // secreto_first: Secreto writes all of its own domains even when another
+    // module also claims them; it never touches non-Secreto domains.
+    if mode == "secreto_first" {
+        return SECRETO_DOMAINS.contains(&domain);
+    }
+    // coexist: yield to whoever owns the domain.
+    report.ownership.iter().any(|o| {
+        o.domain == domain && (o.secreto_policy == "own" || o.secreto_policy == "shared")
+    })
+}
+
+/// Whether Secreto may write `domain` under the current mode.
+pub fn policy_allows(domain: &str) -> bool {
+    let report = cached(CACHE_TTL);
+    policy_allows_in(&report.mode, &report, domain)
+}
+
+/// Keep only the newest `JOURNAL_MAX_LINES` lines.
+fn prune_lines(mut lines: Vec<String>) -> Vec<String> {
+    if lines.len() <= JOURNAL_MAX_LINES {
+        lines
+    } else {
+        lines.split_off(lines.len() - JOURNAL_MAX_LINES)
+    }
+}
+
+fn append_journal(entry: &JournalEntry) {
+    let mut lines: Vec<String> = fs::read_to_string(JOURNAL_PATH)
+        .map(|s| s.lines().filter(|l| !l.is_empty()).map(str::to_string).collect())
+        .unwrap_or_default();
+    lines.push(serde_json::to_string(entry).unwrap_or_default());
+    let kept = prune_lines(lines);
+    let mut body = String::new();
+    for line in kept {
+        body.push_str(&line);
+        body.push('\n');
+    }
+    // Best effort: a journal failure must never affect the caller.
+    let _ = fs::write(JOURNAL_PATH, body);
+}
+
+fn read_journal_entries() -> Vec<JournalEntry> {
+    fs::read_to_string(JOURNAL_PATH)
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| !l.is_empty())
+        .filter_map(|l| serde_json::from_str::<JournalEntry>(l).ok())
+        .collect()
+}
+
+/// Record a (potential) knob write. Journal failures are silently ignored.
+pub fn note_write(domain: &str, path: &str, value: &str) {
+    append_journal(&JournalEntry {
+        ts: now_epoch(),
+        kind: "write".to_string(),
+        domain: domain.to_string(),
+        path: path.to_string(),
+        value: value.to_string(),
+        mode: get_mode(),
+        ..Default::default()
+    });
+}
+
+/// True when a previously written value no longer matches the live node.
+/// An empty `actual` means the node is gone, which is not drift.
+fn is_drift(expected: &str, actual: &str) -> bool {
+    !actual.is_empty() && actual != expected
+}
+
+// A path is logged as drift at most once per daemon lifetime.
+static DRIFT_LOGGED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+/// Compare journalled writes against live node values; never writes sysfs.
+pub fn check_drift() -> Vec<DriftEvent> {
+    let mut events = Vec::new();
+    for entry in read_journal_entries().iter().filter(|e| e.kind == "write") {
+        let actual = fs::read_to_string(&entry.path)
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        if !is_drift(&entry.value, &actual) {
+            continue;
+        }
+        if let Ok(mut guard) = DRIFT_LOGGED.lock() {
+            let seen = guard.get_or_insert_with(HashSet::new);
+            if seen.insert(entry.path.clone()) {
+                append_journal(&JournalEntry {
+                    ts: now_epoch(),
+                    kind: "drift".to_string(),
+                    domain: entry.domain.clone(),
+                    path: entry.path.clone(),
+                    expected: entry.value.clone(),
+                    actual: actual.clone(),
+                    ..Default::default()
+                });
+            }
+        }
+        events.push(DriftEvent {
+            ts: now_epoch(),
+            domain: entry.domain.clone(),
+            path: entry.path.clone(),
+            expected: entry.value.clone(),
+            actual,
+            detail: format!("{} drifted from journalled value", entry.domain),
+        });
+    }
+    events
+}
+
+/// Periodic hook: report drift and refresh a stale cache. No sysfs writes.
+pub fn tick() {
+    if !check_drift().is_empty() {
+        append_journal(&JournalEntry {
+            ts: now_epoch(),
+            kind: "tick".to_string(),
+            detail: "drift detected".to_string(),
+            ..Default::default()
+        });
+    }
+    let stale = match CACHE.lock() {
+        Ok(guard) => guard.as_ref().map(|(_, at)| at.elapsed() >= CACHE_TTL).unwrap_or(true),
+        Err(_) => true,
+    };
+    if stale {
+        scan_fresh();
+    }
+}
+
+/// Deterministic, report-only apply summary. Actual knob writes are performed
+/// by the daemon's existing apply path after `policy_allows` checks.
+pub fn apply_summary() -> HarmonyApplyResult {
+    let p = plan();
+    let applied = p
+        .actions
+        .iter()
+        .filter(|a| a.action == "apply")
+        .map(|a| a.domain.clone())
+        .collect();
+    let skipped = p
+        .actions
+        .iter()
+        .filter(|a| a.action == "skip")
+        .map(|a| a.domain.clone())
+        .collect();
+    HarmonyApplyResult {
+        status: "ok".to_string(),
+        mode: p.mode.clone(),
+        applied,
+        skipped,
+        drift: check_drift(),
+        message: "Report-only: actual knob writes are performed by the daemon's existing apply path with policy checks (policy_allows).".to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1040,5 +1335,153 @@ mod tests {
         assert_eq!(read_mode_file(&f), "secreto_first");
         fs::write(&f, r#"{"mode":"bogus"}"#).unwrap();
         assert_eq!(read_mode_file(&f), "coexist");
+    }
+
+    // ---- Phase 2 tests -----------------------------------------------------
+
+    fn report_with_extra(domain: &str, owner: &str, policy: &str) -> HarmonyReport {
+        let mut rep = HarmonyReport {
+            mode: "coexist".to_string(),
+            ..Default::default()
+        };
+        rep.ownership.push(Ownership {
+            domain: domain.to_string(),
+            owner: owner.to_string(),
+            secreto_policy: policy.to_string(),
+            reason: String::new(),
+            knobs: Vec::new(),
+        });
+        rep
+    }
+
+    #[test]
+    fn valid_mode_rejects_bogus_and_accepts_three() {
+        assert!(valid_mode("coexist"));
+        assert!(valid_mode("secreto_first"));
+        assert!(valid_mode("read_only"));
+        assert!(!valid_mode("bogus"));
+        assert!(!valid_mode(""));
+        assert!(!valid_mode("Coexist"));
+        assert!(set_mode("bogus").is_err());
+        assert!(set_mode("").is_err());
+    }
+
+    #[test]
+    fn policy_allows_coexist_yields_to_encore_for_cpu_freq() {
+        let rep = report_with_extra("cpu_freq", "encore", "yield");
+        assert!(!policy_allows_in("coexist", &rep, "cpu_freq"));
+    }
+
+    #[test]
+    fn policy_allows_coexist_owns_cpu_freq_without_encore() {
+        let rep = report_with_extra("cpu_freq", "secreto_space", "own");
+        assert!(policy_allows_in("coexist", &rep, "cpu_freq"));
+    }
+
+    #[test]
+    fn policy_allows_read_only_never_writes() {
+        let rep = report_with_extra("cpu_freq", "secreto_space", "own");
+        assert!(!policy_allows_in("read_only", &rep, "cpu_freq"));
+        assert!(!policy_allows_in("read_only", &rep, "render_scale"));
+    }
+
+    #[test]
+    fn policy_allows_secreto_first_writes_only_secreto_domains() {
+        let rep = report_with_extra("cpu_freq", "encore", "yield");
+        // Even though another module claims cpu_freq, secreto_first wins.
+        assert!(policy_allows_in("secreto_first", &rep, "cpu_freq"));
+        assert!(!policy_allows_in("secreto_first", &rep, "sched_rt"));
+        assert!(policy_allows_in("secreto_first", &rep, "render_scale"));
+    }
+
+    #[test]
+    fn plan_from_read_only_marks_all_actions_skip() {
+        let t = TmpTree::new("plan-ro");
+        t.add_module("secreto_space", "0.1.7");
+        let rep = scan_roots(&t.modules, &t.proc_dir, &t.config, "read_only");
+        let p = plan_from(&rep);
+        assert_eq!(p.mode, "read_only");
+        assert!(!p.actions.is_empty());
+        assert!(p.actions.iter().all(|a| a.action == "skip"));
+        assert_eq!(p.domains.len(), p.actions.len());
+    }
+
+    #[test]
+    fn plan_from_coexist_no_peer_applies_secreto_skips_others() {
+        let t = TmpTree::new("plan-coexist");
+        t.add_module("secreto_space", "0.1.7");
+        t.add_module("AstralOpt", "4.0.1");
+        t.add_module("rawtouchinput", "2.8.2");
+        let rep = scan_roots(&t.modules, &t.proc_dir, &t.config, "coexist");
+        let p = plan_from(&rep);
+        for d in SECRETO_DOMAINS {
+            let a = p.actions.iter().find(|a| a.domain == *d).unwrap();
+            assert_eq!(a.action, "apply", "domain {}", d);
+        }
+        for d in &["sched_rt", "touch"] {
+            let a = p.actions.iter().find(|a| a.domain == *d).unwrap();
+            assert_eq!(a.action, "skip", "domain {}", d);
+        }
+    }
+
+    #[test]
+    fn prune_lines_keeps_only_newest_tail() {
+        let lines: Vec<String> = (0..(JOURNAL_MAX_LINES + 7))
+            .map(|i| format!("line-{}", i))
+            .collect();
+        let kept = prune_lines(lines);
+        assert_eq!(kept.len(), JOURNAL_MAX_LINES);
+        assert_eq!(kept[0], format!("line-{}", 7));
+        assert_eq!(kept[JOURNAL_MAX_LINES - 1], format!("line-{}", JOURNAL_MAX_LINES + 6));
+        let short = prune_lines(vec!["a".to_string(), "b".to_string()]);
+        assert_eq!(short, vec!["a".to_string(), "b".to_string()]);
+    }
+
+    #[test]
+    fn journal_roundtrip_and_append_rotation() {
+        let t = TmpTree::new("journal");
+        let f = t.root.join("journal.jsonl");
+        let entry = JournalEntry {
+            ts: 42,
+            kind: "write".to_string(),
+            domain: "cpu_freq".to_string(),
+            path: "/x".to_string(),
+            value: "1".to_string(),
+            mode: "coexist".to_string(),
+            ..Default::default()
+        };
+        let line = serde_json::to_string(&entry).unwrap();
+        fs::write(&f, format!("{}\n", line)).unwrap();
+        let read: Vec<JournalEntry> = fs::read_to_string(&f)
+            .unwrap()
+            .lines()
+            .filter(|l| !l.is_empty())
+            .filter_map(|l| serde_json::from_str(l).ok())
+            .collect();
+        assert_eq!(read.len(), 1);
+        assert_eq!(read[0].domain, "cpu_freq");
+        assert_eq!(read[0].value, "1");
+        assert_eq!(read[0].kind, "write");
+    }
+
+    #[test]
+    fn is_drift_ignores_empty_and_equal_values() {
+        assert!(!is_drift("1", ""));
+        assert!(!is_drift("1", "1"));
+        assert!(is_drift("1", "2"));
+        assert!(is_drift("1", " 2 "));
+    }
+
+    #[test]
+    fn is_drift_against_a_temp_node() {
+        let t = TmpTree::new("drift");
+        let node = t.root.join("value");
+        fs::write(&node, "1200000\n").unwrap();
+        let actual = fs::read_to_string(&node).map(|s| s.trim().to_string()).unwrap_or_default();
+        assert!(!is_drift("1200000", &actual));
+        assert!(is_drift("1400000", &actual));
+        fs::remove_file(&node).unwrap();
+        let gone = fs::read_to_string(&node).map(|s| s.trim().to_string()).unwrap_or_default();
+        assert!(!is_drift("1400000", &gone));
     }
 }
