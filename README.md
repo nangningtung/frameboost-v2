@@ -1,4 +1,4 @@
-# Secreto Space 0.1.10 (Samsung Galaxy A50)
+﻿# Secreto Space 0.1.11 (Samsung Galaxy A50)
 
 > **Catatan:** UI aktif adalah WebUI di `module-src/webroot` (dibundel ke
 > `hud-app/`). UI native lama (`manager/`) dan eksperimen HUD Zygisk
@@ -104,7 +104,7 @@ powershell -ExecutionPolicy Bypass -File .\build-hud-apk.ps1
 python make-zip.py
 ```
 
-Install `SecretoSpace-v0.1.10-A50.zip` through KernelSU or Magisk Manager.
+Install `SecretoSpace-v0.1.11-A50.zip` through KernelSU or Magisk Manager.
 `deploy-device.ps1` is faster for day-to-day updates and needs root ADB (`su`).
 The ZIP name and the APK version are read from `module-src/module.prop`, so a
 release bump is a one-file edit.
@@ -156,7 +156,7 @@ powershell -ExecutionPolicy Bypass -File .\test-recorder.ps1 -Serial <adb-target
 powershell -ExecutionPolicy Bypass -File .\test-retention.ps1 -Serial <adb-target>
 ```
 
-`test-recorder.ps1` exercises export → short-segment drop → `kill -9` recovery.
+`test-recorder.ps1` exercises export â†’ short-segment drop â†’ `kill -9` recovery.
 `test-retention.ps1` creates 35 exports and checks both the 30-session and 20 MiB caps.
 Both restore the device state when they finish. Run `smoke-test.ps1` after deployment.
 

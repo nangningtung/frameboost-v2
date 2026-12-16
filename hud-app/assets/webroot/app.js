@@ -1,4 +1,4 @@
-// Secreto Space Console - Controller logic v0.1.10-ui29
+﻿// Secreto Space Console - Controller logic v0.1.11-ui30
 (function () {
   "use strict";
 
@@ -438,7 +438,7 @@
     }
     if (sessionPeak) {
       const peak = active ? sess.max_temp_c : (lastSessionReport?.max_temp_c ?? null);
-      sessionPeak.textContent = peak != null ? (Math.round(peak) + "°C") : "--";
+      sessionPeak.textContent = peak != null ? (Math.round(peak) + "Â°C") : "--";
     }
     if (sessionLast) {
       if (active) {
@@ -450,8 +450,8 @@
         const r = lastSessionReport;
         const avg = r.avg_fps != null ? `${r.avg_fps} FPS avg` : "no FPS data";
         const jank = r.jank_pct != null ? `${r.jank_pct}% jank` : "no frame data";
-        const thermal = r.throttle_events ? ` · ${r.throttle_events} thermal drop${r.throttle_events > 1 ? "s" : ""}` : "";
-        sessionLast.textContent = `Last: ${displayGameName(r.pkg)} · ${formatDuration(r.duration_s)} · ${avg} · ${jank} · peak ${r.max_temp_c || 0}°C${thermal}`;
+        const thermal = r.throttle_events ? ` Â· ${r.throttle_events} thermal drop${r.throttle_events > 1 ? "s" : ""}` : "";
+        sessionLast.textContent = `Last: ${displayGameName(r.pkg)} Â· ${formatDuration(r.duration_s)} Â· ${avg} Â· ${jank} Â· peak ${r.max_temp_c || 0}Â°C${thermal}`;
       } else {
         sessionLast.textContent = "No session recorded yet.";
       }
@@ -511,7 +511,7 @@
         const el = document.getElementById(id);
         if (el) el.textContent = val;
       };
-      set("probe-device", `${p.device || "--"} · ${p.model || "--"}`);
+      set("probe-device", `${p.device || "--"} Â· ${p.model || "--"}`);
       set("probe-android", p.android ? `Android ${p.android}` : "--");
       set("probe-rom", p.rom || "--");
       set("probe-gos", p.gos ? "present" : "absent");
@@ -681,7 +681,7 @@
         `<span class="harmony-count bad">${counts.error} error</span>`,
       ];
       if (age) parts.push(`<span class="harmony-age">scanned ${escapeHtml(age)}</span>`);
-      summaryEl.innerHTML = parts.join('<span class="harmony-sep">·</span>');
+      summaryEl.innerHTML = parts.join('<span class="harmony-sep">Â·</span>');
     }
 
     if (!modules.length) {
@@ -717,7 +717,7 @@
           const cpu = Number(h.cpu_pct);
           if (h.cpu_pct != null && isFinite(cpu)) metaParts.push(`CPU ${escapeHtml(cpu.toFixed(1))}%`);
           const metaHtml = metaParts.length
-            ? `<div class="harmony-meta">${metaParts.join('<span class="harmony-sep">·</span>')}</div>`
+            ? `<div class="harmony-meta">${metaParts.join('<span class="harmony-sep">Â·</span>')}</div>`
             : "";
 
           const domains = Array.isArray(m.domains)
@@ -947,8 +947,8 @@
     const mode = String(plan.mode || "unknown");
     const parts = [
       `<div class="harmony-plan-head">Plan <span class="harmony-mode">${escapeHtml(mode.toUpperCase())}</span>: ` +
-        `<span class="harmony-count ok">${applyActions.length} apply</span> · ` +
-        `<span class="harmony-count warn">${skipActions.length} skip</span> · ` +
+        `<span class="harmony-count ok">${applyActions.length} apply</span> Â· ` +
+        `<span class="harmony-count warn">${skipActions.length} skip</span> Â· ` +
         `<span class="harmony-count ${conflicts ? "bad" : "muted"}">${conflicts} conflict${conflicts === 1 ? "" : "s"}</span></div>`,
     ];
     if (skipActions.length) {
@@ -956,7 +956,7 @@
       const items = skipActions.slice(0, cap).map((a) => {
         const domain = a.domain != null ? String(a.domain) : "--";
         const action = String(a.action || "skip");
-        const reason = a.reason ? ` — ${escapeHtml(a.reason)}` : "";
+        const reason = a.reason ? ` â€” ${escapeHtml(a.reason)}` : "";
         return `<div class="harmony-plan-skip">` +
           `<span class="badge warn harmony-badge">${escapeHtml(action)}</span> ` +
           `<span class="harmony-domain">${escapeHtml(domain)}</span>${reason}</div>`;
@@ -1036,10 +1036,10 @@
       const drift = Array.isArray(res.drift) ? res.drift.length : 0;
       const mode = String(res.mode || "");
       setHarmonyApplyStatus(
-        `<div class="harmony-plan-head">Applied <span class="harmony-count ok">${applied}</span> · ` +
-          `skipped <span class="harmony-count warn">${skipped}</span> · ` +
+        `<div class="harmony-plan-head">Applied <span class="harmony-count ok">${applied}</span> Â· ` +
+          `skipped <span class="harmony-count warn">${skipped}</span> Â· ` +
           `drift <span class="harmony-count bad">${drift}</span>` +
-          (mode ? ` · <span class="harmony-mode">${escapeHtml(mode.toUpperCase())}</span>` : "") +
+          (mode ? ` Â· <span class="harmony-mode">${escapeHtml(mode.toUpperCase())}</span>` : "") +
           `</div>` +
           (res.message ? `<div class="harmony-plan-note">${escapeHtml(res.message)}</div>` : "")
       );
@@ -1254,12 +1254,12 @@
               r.avg_fps != null ? `${r.avg_fps} avg` : "no fps",
               r.p1_low != null ? `${r.p1_low} 1%` : null,
               r.jank_pct != null ? `${r.jank_pct}% jank` : null,
-              `${Math.round(r.max_temp_c || 0)}°C`,
+              `${Math.round(r.max_temp_c || 0)}Â°C`,
               `${r.slept_apps || 0} asleep`,
               r.preset || "preset",
             ]
               .filter(Boolean)
-              .join(" · ");
+              .join(" Â· ");
             const flag = r.throttle_events
               ? `${r.throttle_events} thermal`
               : r.reason === "idle"
@@ -1322,11 +1322,11 @@
     parts.push(`<span>Contoh data <b>${series.samples || 0}</b></span>`);
     if (stats.fpsMin != null) {
       parts.push(`<span>FPS min <b>${stats.fpsMin}</b></span>`);
-      parts.push(`<span>rata² <b>${stats.fpsAvg}</b></span>`);
+      parts.push(`<span>rataÂ² <b>${stats.fpsAvg}</b></span>`);
       parts.push(`<span>maks <b>${stats.fpsMax}</b></span>`);
     }
     if (stats.tempMax != null) {
-      parts.push(`<span>Suhu maks <b>${stats.tempMax}°C</b></span>`);
+      parts.push(`<span>Suhu maks <b>${stats.tempMax}Â°C</b></span>`);
     }
     return parts.join("");
   }
@@ -1567,8 +1567,8 @@
     }
     const on = !!autoBypassMap[pkg];
     desc.textContent = on
-      ? "Aktif · charging dijeda saat game berjalan & tercolok"
-      : "Nonaktif · charging normal saat game berjalan";
+      ? "Aktif Â· charging dijeda saat game berjalan & tercolok"
+      : "Nonaktif Â· charging normal saat game berjalan";
     btn.disabled = false;
     btn.textContent = on ? "Aktif" : "Nonaktif";
     btn.classList.toggle("btn-primary", on);
@@ -1699,7 +1699,7 @@
     currentForegroundPkg = data.game_pkg || "";
     heroGame.textContent = displayGameName(currentForegroundPkg);
     const tempC = Math.round((data.temp_big_mc || 0) / 1000);
-    heroTemp.textContent = `${tempC}°`;
+    heroTemp.textContent = `${tempC}Â°`;
 
     // Clocks
     const gpuMhz = Math.round((data.gpu?.current_clock || data.gpu?.min_clock || 0) / 1000);
@@ -1760,8 +1760,8 @@
     gpuBusyText.textContent = `${busy}%`;
     gpuMinText.textContent = `Min: ${Math.round((data.gpu?.min_clock || 260000) / 1000)} MHz`;
 
-    tempLittle.textContent = `${Math.round((data.temp_little_mc || 0) / 1000)}°`;
-    tempGpu.textContent = `${Math.round((data.temp_gpu_mc || 0) / 1000)}°`;
+    tempLittle.textContent = `${Math.round((data.temp_little_mc || 0) / 1000)}Â°`;
+    tempGpu.textContent = `${Math.round((data.temp_gpu_mc || 0) / 1000)}Â°`;
 
     // Battery Telemetry
     if (data.battery) {
@@ -1776,7 +1776,7 @@
       if (battCapEl) battCapEl.textContent = `${b.capacity_pct || 0}%`;
       if (battStatusEl) {
         if (b.bypass_charging) {
-          battStatusEl.textContent = "⚡ Bypass Passthrough";
+          battStatusEl.textContent = "âš¡ Bypass Passthrough";
           battStatusEl.className = "battery-status-badge bypass";
         } else {
           battStatusEl.textContent = b.status || "Discharging";
@@ -1801,7 +1801,7 @@
         const volts = ((b.voltage_now_mv || 0) / 1000).toFixed(2);
         battVoltageEl.textContent = `${volts} V`;
       }
-      if (battTempEl) battTempEl.textContent = `${(b.temp_c || 0).toFixed(1)}°C`;
+      if (battTempEl) battTempEl.textContent = `${(b.temp_c || 0).toFixed(1)}Â°C`;
       if (battPowerEl) battPowerEl.textContent = `${(b.power_w || 0).toFixed(2)} W`;
     }
 
@@ -1909,13 +1909,13 @@
   const PRESET_FROM_FILE = { ECO: "BATTERY", BALANCED: "BALANCED", PERFORMANCE: "PERFORMANCE", ESPORTS: "ESPORTS" };
   // Kebenaran tiap preset: hanya teks yang memang dijalankan oleh policy.
   const PRESET_DESC = {
-    BATTERY: "30 FPS hemat daya · GPU 260–385 MHz · render 720p",
-    BALANCED: "60 FPS seimbang · GPU 455–764 MHz · render 720p",
-    PERFORMANCE: "CPU maksimal · turun otomatis saat 82°C",
-    ESPORTS: "60 FPS terkunci · smart ceiling 7 level · tanpa turun kecuali darurat"
+    BATTERY: "30 FPS hemat daya Â· GPU 260â€“385 MHz Â· render 720p",
+    BALANCED: "60 FPS seimbang Â· GPU 455â€“764 MHz Â· render 720p",
+    PERFORMANCE: "CPU maksimal Â· turun otomatis saat 82Â°C",
+    ESPORTS: "60 FPS terkunci Â· smart ceiling 7 level Â· tanpa turun kecuali darurat"
   };
   const PRESET_FPS = { BATTERY: "30", BALANCED: "60", PERFORMANCE: "60+", ESPORTS: "60" };
-  const SMART_CEILING_TEXT = "Smart ceiling aktif · 79–82°C";
+  const SMART_CEILING_TEXT = "Smart ceiling aktif Â· 79â€“82Â°C";
 
   function setDaemonActions(enabled) {
     [
@@ -1993,7 +1993,7 @@
     if (stateLabel) stateLabel.textContent = "OFFLINE";
     if (stateDot) stateDot.className = "state-dot crit";
     if (heroGame) heroGame.textContent = "Daemon offline";
-    if (heroTemp) heroTemp.textContent = "--°";
+    if (heroTemp) heroTemp.textContent = "--Â°";
     if (heroGpuClk) heroGpuClk.textContent = "--M";
     if (heroCpuClk) heroCpuClk.textContent = "--M";
     if (daemonStatus) daemonStatus.textContent = "OFFLINE";
@@ -2530,7 +2530,7 @@
   // Compute and apply transform/opacity/zIndex for every card.
   // Based on "Anatomy of Cover Flow" (godui.design):
   // - Telescoping position: first unit full spacing, rest 55% spacing
-  // - rotateY clamped to ±52deg max
+  // - rotateY clamped to Â±52deg max
   // - translateZ pushes far cards back for depth
   // - Only compositor-friendly props change (x, rotateY, z, scale, opacity)
   // - Infinite wrap: with N games, offsets wrap modulo N so cards appear
@@ -2557,7 +2557,7 @@
       const near = Math.min(abs, 1);
       const far = Math.max(abs - 1, 0);
       const x = sign * (near * SPACING + far * SPACING * 0.55);
-      // Clamped rotateY: center=0, sides capped at ±52deg
+      // Clamped rotateY: center=0, sides capped at Â±52deg
       const rotateY = -Math.max(-1, Math.min(1, offset)) * 52;
       // translateZ: push far cards back (max 3 units)
       const z = -Math.min(abs, 3) * 60;
@@ -2753,7 +2753,7 @@
       bbrBtn.classList.toggle("on", isBbr);
       bbrBtn.classList.toggle("off", !isBbr);
     }
-    if (bbrDesc) bbrDesc.textContent = isBbr ? "Applied on launch • Restored on exit" : "Kernel support verified • Off";
+    if (bbrDesc) bbrDesc.textContent = isBbr ? "Applied on launch â€¢ Restored on exit" : "Kernel support verified â€¢ Off";
     document.querySelectorAll(".detail-preset").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.preset === (game.preset || "").toLowerCase());
     });
@@ -2884,13 +2884,13 @@
     const state = (j && String(j.status || "").toLowerCase()) || "fail";
     const gameName = game?.name || pkg;
     if (state === "ok") {
-      btn.textContent = "✓ PROFILE APPLIED";
+      btn.textContent = "âœ“ PROFILE APPLIED";
       showToast(`Profil ${preset} diterapkan ke ${gameName}.`);
     } else if (state === "saved" || state === "idle") {
-      btn.textContent = "✓ SAVED FOR NEXT LAUNCH";
+      btn.textContent = "âœ“ SAVED FOR NEXT LAUNCH";
       showToast(`Profil ${preset} disimpan; berlaku saat ${gameName} diluncurkan.`);
     } else {
-      btn.textContent = "✕ APPLY FAILED";
+      btn.textContent = "âœ• APPLY FAILED";
       showToast("Apply gagal: " + cmdErrorMessage(res));
     }
     setTimeout(() => {
@@ -2918,10 +2918,10 @@
   async function loadGames() {
     if (previewMode) {
       allGames = [
-        { pkg: "com.tencent.ig", name: "PUBG Mobile", source: "builtin", profile: "Booster 572M • CPU4 1.50G", auto_bbr: true, preset: "PERFORMANCE" },
-        { pkg: "com.mobile.legends", name: "Mobile Legends: Bang Bang", source: "builtin", profile: "Booster 455M • CPU4 1.35G", auto_bbr: false, preset: "BALANCED" },
-        { pkg: "com.dts.freefireth", name: "Free Fire", source: "auto", profile: "Dynamic 385M • CPU4 1.25G", auto_bbr: false, preset: "BATTERY" },
-        { pkg: "com.miHoYo.Yuanshen", name: "Genshin Impact", source: "manual", profile: "Booster 683M • CPU4 1.50G", auto_bbr: true, preset: "ESPORTS" }
+        { pkg: "com.tencent.ig", name: "PUBG Mobile", source: "builtin", profile: "Booster 572M â€¢ CPU4 1.50G", auto_bbr: true, preset: "PERFORMANCE" },
+        { pkg: "com.mobile.legends", name: "Mobile Legends: Bang Bang", source: "builtin", profile: "Booster 455M â€¢ CPU4 1.35G", auto_bbr: false, preset: "BALANCED" },
+        { pkg: "com.dts.freefireth", name: "Free Fire", source: "auto", profile: "Dynamic 385M â€¢ CPU4 1.25G", auto_bbr: false, preset: "BATTERY" },
+        { pkg: "com.miHoYo.Yuanshen", name: "Genshin Impact", source: "manual", profile: "Booster 683M â€¢ CPU4 1.50G", auto_bbr: true, preset: "ESPORTS" }
       ];
       applyFilter();
       return;
@@ -3526,9 +3526,9 @@
   }
 
   async function runProbe(host, count = 3) {
-    setActionState(btnQuickPing, "Testing…", true);
-    showProgress("Testing connection", `${count} probes • ${host}`);
-    if (netPingValEl) netPingValEl.textContent = "…";
+    setActionState(btnQuickPing, "Testingâ€¦", true);
+    showProgress("Testing connection", `${count} probes â€¢ ${host}`);
+    if (netPingValEl) netPingValEl.textContent = "â€¦";
     try {
       const res = await withTimeout(sendSocketCmd(`net_ping ${host} ${count}`), 10000);
       if (res && typeof res === "string") {
@@ -3546,7 +3546,7 @@
         }
       }
     } finally {
-      setActionState(btnQuickPing, "Testing…", false);
+      setActionState(btnQuickPing, "Testingâ€¦", false);
       hideProgress();
     }
   }
@@ -3621,7 +3621,7 @@
     const parts = [];
     if (p.loss_pct != null) parts.push(`${Math.round(p.loss_pct)}% loss`);
     if (p.jitter_ms != null) parts.push(`${p.jitter_ms.toFixed(1)} jitter`);
-    return parts.join(" · ");
+    return parts.join(" Â· ");
   }
 
   function renderMultiPing(data) {
@@ -3652,7 +3652,7 @@
   async function runMultiPing() {
     if (!btnMultiPing) return;
     const customHost = customTargetInput ? customTargetInput.value.trim() : "";
-    setActionState(btnMultiPing, "Testing…", true);
+    setActionState(btnMultiPing, "Testingâ€¦", true);
     showProgress("Multi-target ping", `Gateway, Cloudflare, Google${customHost ? ", " + customHost : ""}`);
     try {
       const cmd = customHost ? `net_multi_ping 3 ${customHost}` : "net_multi_ping 3";
@@ -3678,7 +3678,7 @@
         netHealthBadge.className = "badge danger";
       }
     } finally {
-      setActionState(btnMultiPing, "Testing…", false);
+      setActionState(btnMultiPing, "Testingâ€¦", false);
       hideProgress();
     }
   }
@@ -3749,7 +3749,7 @@
   const bufferbloatBadge = document.getElementById("bufferbloat-badge");
 
   btnRunBufferbloat?.addEventListener("click", async () => {
-    setActionState(btnRunBufferbloat, "Measuring…", true);
+    setActionState(btnRunBufferbloat, "Measuringâ€¦", true);
     showProgress("Measuring bufferbloat", "Idle latency, then loaded latency");
     if (bufferbloatBadge) {
       bufferbloatBadge.textContent = "TESTING";
@@ -3783,7 +3783,7 @@
       }
     }
     } finally {
-      setActionState(btnRunBufferbloat, "Measuring…", false);
+      setActionState(btnRunBufferbloat, "Measuringâ€¦", false);
       hideProgress();
     }
   });
