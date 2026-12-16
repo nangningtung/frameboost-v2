@@ -352,7 +352,9 @@ impl AutoDaemon {
                 crate::session::sleep_background(&self.current_game);
                 crate::priority::boost(&self.current_game);
                 if smart {
-                    self.ctrl = Some(Ctrl::new());
+                    if self.ctrl.is_none() {
+                        self.ctrl = Some(Ctrl::new());
+                    }
                     self.esports_restored = false;
                     self.esports_marked = true;
                     esports::mark_session_active(&self.current_game);
@@ -702,6 +704,20 @@ impl AutoDaemon {
                 let Some(prof) = self.active_profile.clone() else {
                     return;
                 };
+                if prof.preset == "ESPORTS" {
+                    let emergency = self.esports_restored
+                        || self
+                            .ctrl
+                            .as_ref()
+                            .map(|c| c.is_emergency_active())
+                            .unwrap_or(false);
+                    if emergency {
+                        // Emergency restore is still active (or waiting for the
+                        // latch to cool); keep stock clocks, e.g. after a
+                        // standby screen-off/on cycle.
+                        return;
+                    }
+                }
                 let boost = if prof.preset == "ESPORTS" {
                     // Re-enter the rung the controller is holding (L0 at session
                     // start, or the post-emergency rung after a standby wake).
