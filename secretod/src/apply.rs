@@ -9,6 +9,7 @@ pub struct BoostProfile {
     pub name: String,
     pub gpu_gov: String,
     pub gpu_min: u32,
+    pub gpu_max: u32,
     pub cpu0_gov: String,
     pub cpu4_gov: String,
     pub cpu0_min: u32,
@@ -25,7 +26,7 @@ pub struct ApplyReport {
 
 const GPU_GOV: &str = "/sys/kernel/gpu/gpu_governor";
 pub(crate) const GPU_MIN: &str = "/sys/kernel/gpu/gpu_min_clock";
-const GPU_MAX: &str = "/sys/kernel/gpu/gpu_max_clock";
+pub(crate) const GPU_MAX: &str = "/sys/kernel/gpu/gpu_max_clock";
 const CPU0_GOV: &str = "/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor";
 const CPU4_GOV: &str = "/sys/devices/system/cpu/cpu4/cpufreq/scaling_governor";
 const CPU0_MIN: &str = "/sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq";
@@ -56,7 +57,6 @@ fn effective_targets(profile: &BoostProfile) -> (u32, u32, u32) {
 
 pub fn apply_profile(profile: &BoostProfile) -> ApplyReport {
     let mut errors = Vec::new();
-    let (gpu_min, cpu0_min, cpu4_min) = effective_targets(profile);
 
     // 1. Ensure stock snapshot exists BEFORE first write
     if !StockSnapshot::exists() {
@@ -76,6 +76,24 @@ pub fn apply_profile(profile: &BoostProfile) -> ApplyReport {
     if let Err(e) = write_max(CPU4_MAX, c4max) {
         errors.push(e);
     }
+
+    // 2b. GPU ceiling. Before this existed every preset shared the hardware
+    // maximum (1053 MHz), so the GPU never actually throttled per tier. It is
+    // written before the floor so the floor snaps against THIS rung's ceiling
+    // (or a HAL clamp below it) rather than the previous profile's.
+    let gpu_cap = if profile.gpu_max > 0 {
+        if let Err(e) = write_max(GPU_MAX, profile.gpu_max) {
+            errors.push(e);
+        }
+        profile.gpu_max.max(read_u32(GPU_MAX))
+    } else {
+        read_u32(GPU_MAX)
+    };
+    let gpu_min = snap_gpu_freq(profile.gpu_min, gpu_cap);
+    // CPU floors must not sit above the ceilings just written (a thermal
+    // clamp can hold a ceiling below the profile's floor).
+    let cpu0_min = clamp_min(profile.cpu0_min, CPU0_MAX);
+    let cpu4_min = clamp_min(profile.cpu4_min, CPU4_MAX);
 
     // 3. Apply GPU governor
     if let Err(e) = write_verified(GPU_GOV, &profile.gpu_gov) {
@@ -146,6 +164,7 @@ pub fn profile_drifted(profile: &BoostProfile) -> bool {
         || read_file(CPU4_GOV) != profile.cpu4_gov
         || max_drifted(CPU0_MAX, profile.cpu0_max)
         || max_drifted(CPU4_MAX, profile.cpu4_max)
+        || (profile.gpu_max > 0 && max_drifted(GPU_MAX, profile.gpu_max))
 }
 
 /// Samsung's power service resets clock knobs a few seconds after they are

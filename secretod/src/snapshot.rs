@@ -6,11 +6,20 @@ use crate::sysfs::{read_file, read_u32};
 
 const STOCK_PATH: &str = "/data/adb/secreto_space/stock_snapshot.json";
 
+fn default_gpu_max_clock() -> u32 {
+    1053000
+}
+
 /// Captured stock values before any modification.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct StockSnapshot {
     pub gpu_governor: String,
     pub gpu_min_clock: u32,
+    /// GPU ceiling. `#[serde(default)]` keeps snapshots written by older
+    /// builds loadable: they never wrote the node, so its stock value is the
+    /// hardware maximum (1053 MHz on this Mali-G72 MP3).
+    #[serde(default = "default_gpu_max_clock")]
+    pub gpu_max_clock: u32,
     pub cpu0_gov: String,
     pub cpu0_min: u32,
     pub cpu0_max: u32,
@@ -75,6 +84,18 @@ impl StockSnapshot {
         Self {
             gpu_governor: read_file("/sys/kernel/gpu/gpu_governor"),
             gpu_min_clock: read_u32("/sys/kernel/gpu/gpu_min_clock"),
+            gpu_max_clock: {
+                // Stock ceiling is the hardware maximum from the OPP table, not
+                // the live node: a snapshot taken while a profile (or a thermal
+                // clamp) is active would otherwise record that cap as stock and
+                // restore it forever.
+                let table = read_file("/sys/kernel/gpu/gpu_freq_table");
+                table
+                    .split_whitespace()
+                    .filter_map(|t| t.parse::<u32>().ok())
+                    .max()
+                    .unwrap_or_else(default_gpu_max_clock)
+            },
             cpu0_gov: read_file("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"),
             cpu0_min: Self::hw_bound("cpu0", "min"),
             cpu0_max: Self::hw_bound("cpu0", "max"),

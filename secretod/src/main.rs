@@ -14,6 +14,7 @@ mod binder;
 mod capture;
 mod daemon;
 mod detect;
+mod esports;
 mod fps;
 mod harmony;
 mod net;
@@ -675,6 +676,7 @@ fn handle_client(
                 name: prof.preset.clone(),
                 gpu_gov: prof.gpu_gov.clone(),
                 gpu_min: prof.gpu_min,
+                gpu_max: prof.gpu_max,
                 cpu0_gov: prof.cpu0_gov.clone(),
                 cpu4_gov: prof.cpu4_gov.clone(),
                 cpu0_min: prof.cpu0_min,
@@ -945,6 +947,23 @@ fn main() {
         return;
     }
 
+    // One-shot recovery mode, called by service.sh before the watchdog loop
+    // starts. Puts every interrupted session back to stock and exits without
+    // binding the socket, so it can never fight a live daemon.
+    if std::env::args().any(|a| a == "--restore") {
+        let _ = crate::session::recover();
+        if let Some(msg) = crate::render::recover() {
+            log_line(&msg);
+        }
+        crate::priority::restore();
+        match restore_all() {
+            Ok(m) => log_line(&format!("restore: {}", m)),
+            Err(e) => log_line(&format!("restore: gagal: {}", e)),
+        }
+        log_line("restore: one-shot recovery selesai");
+        return;
+    }
+
     // Single instance, checked before anything else touches the device. A
     // duplicate used to run recovery first, which woke every slept app and
     // reset the display in the middle of a live session. Never unlink a socket
@@ -981,6 +1000,9 @@ fn main() {
     if let Some(msg) = crate::render::recover() {
         log_line(&msg);
     }
+    // Boot-loop guard: a marker left behind means the last ESPORTS session
+    // never closed (panic, OOM kill, reboot). Two in a row degrade the game.
+    let _ = crate::esports::on_boot();
 
     let _ = fs::set_permissions(SOCK_PATH, fs::Permissions::from_mode(0o666));
 
@@ -990,7 +1012,7 @@ fn main() {
     let game_sink = Arc::new(RwLock::new(String::new()));
     let detector = Arc::new(RwLock::new(GameDetector::new()));
 
-    log_line(&format!("Secreto Space daemon v0.1.6 started (pid={})", std::process::id()));
+    log_line(&format!("Secreto Space daemon v0.1.8 started (pid={})", std::process::id()));
 
     // 0. Install the powercfg contract (Scene/upref-style external UI).
     crate::powercfg::setup();

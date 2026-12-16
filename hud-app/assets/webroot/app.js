@@ -35,6 +35,9 @@
   const lblQuickDnd = document.getElementById("lbl-quick-dnd");
   const lblQuickGosWeb = document.getElementById("lbl-quick-gos-web");
   const presetSegmentBtns = document.querySelectorAll(".preset-segment-btn[data-preset]");
+  const presetDescEl = document.getElementById("preset-desc");
+  const presetFpsBadge = document.getElementById("preset-fps-badge");
+  const presetSmartCeiling = document.getElementById("preset-smart-ceiling");
   const gpuBusyFill = document.getElementById("gpu-busy-fill");
   const gpuBusyText = document.getElementById("gpu-busy-text");
   const gpuMinText = document.getElementById("gpu-min-text");
@@ -94,6 +97,7 @@
   function showToast(msg) {
     const toast = document.getElementById("toast");
     if (!toast) return;
+    toast.classList.remove("toast-notice");
     toast.textContent = msg;
     toast.classList.remove("hidden");
     // Force reflow then show
@@ -105,6 +109,36 @@
       setTimeout(() => toast.classList.add("hidden"), 300);
     }, 3000);
   }
+
+  // Dipanggil daemon/bridge saat preset ESPORTS diturunkan otomatis.
+  // Notice sengaja persisten sampai ditutup, bukan toast 3 detik.
+  function showPresetDegraded(pkg) {
+    const toast = document.getElementById("toast");
+    if (!toast) return;
+    if (toastTimer) {
+      clearTimeout(toastTimer);
+      toastTimer = null;
+    }
+    toast.className = "toast toast-notice";
+    toast.innerHTML =
+      '<span class="toast-notice-text">ESPORTS otomatis diturunkan ke PERFORMANCE untuk ' +
+      escapeHtml(pkg || "game") +
+      " karena sesi sebelumnya tidak tertutup bersih.</span>" +
+      '<button type="button" class="toast-notice-close" aria-label="Tutup">&#10005;</button>';
+    const closeBtn = toast.querySelector(".toast-notice-close");
+    if (closeBtn) {
+      closeBtn.addEventListener("click", () => {
+        toast.classList.remove("show");
+        setTimeout(() => {
+          toast.className = "toast hidden";
+          toast.textContent = "";
+        }, 300);
+      });
+    }
+    void toast.offsetWidth;
+    toast.classList.add("show");
+  }
+  window.showPresetDegraded = showPresetDegraded;
 
   // Local development preview only. It never runs in the APK/production WebUI.
   const previewAllowed = location.hostname === "localhost" || location.hostname === "127.0.0.1";
@@ -1577,6 +1611,15 @@
   let globalPreset = null;
   const PRESET_MODE = { BATTERY: "powersave", BALANCED: "balance", PERFORMANCE: "performance", ESPORTS: "fast" };
   const PRESET_FROM_FILE = { ECO: "BATTERY", BALANCED: "BALANCED", PERFORMANCE: "PERFORMANCE", ESPORTS: "ESPORTS" };
+  // Kebenaran tiap preset: hanya teks yang memang dijalankan oleh policy.
+  const PRESET_DESC = {
+    BATTERY: "30 FPS hemat daya · GPU 260–385 MHz · render 720p",
+    BALANCED: "60 FPS seimbang · GPU 455–764 MHz · render 900p",
+    PERFORMANCE: "CPU maksimal · turun otomatis saat 82°C",
+    ESPORTS: "60 FPS terkunci · smart ceiling 7 level · tanpa turun kecuali darurat"
+  };
+  const PRESET_FPS = { BATTERY: "30", BALANCED: "60", PERFORMANCE: "60+", ESPORTS: "60" };
+  const SMART_CEILING_TEXT = "Smart ceiling aktif · 79–82°C";
 
   function setDaemonActions(enabled) {
     [
@@ -1630,6 +1673,16 @@
     globalPreset = name ? (PRESET_FROM_FILE[name] || null) : null;
   }
 
+  function updatePresetMeta(active) {
+    const key = (active || "BALANCED").toUpperCase();
+    if (presetDescEl) presetDescEl.textContent = PRESET_DESC[key] || PRESET_DESC.BALANCED;
+    if (presetFpsBadge) presetFpsBadge.textContent = "FPS target " + (PRESET_FPS[key] || PRESET_FPS.BALANCED);
+    if (presetSmartCeiling) {
+      presetSmartCeiling.textContent = SMART_CEILING_TEXT;
+      presetSmartCeiling.classList.toggle("hidden", key !== "ESPORTS");
+    }
+  }
+
   function paintPresetSegments(active) {
     if (!presetSegmentBtns || !presetSegmentBtns.length) return;
     presetSegmentBtns.forEach((btn) => {
@@ -1637,6 +1690,7 @@
       btn.classList.toggle("active", p === active);
       btn.disabled = false;
     });
+    updatePresetMeta(active);
   }
 
   function setDaemonOffline() {
@@ -2786,8 +2840,7 @@
     presetSegmentBtns.forEach(btn => {
       btn.addEventListener("click", async () => {
         const targetPreset = btn.getAttribute("data-preset");
-        presetSegmentBtns.forEach(b => b.classList.remove("active"));
-        btn.classList.add("active");
+        paintPresetSegments(targetPreset);
         if (heroPresetTag) heroPresetTag.textContent = targetPreset;
         if (currentForegroundPkg) {
           await sendSocketCmd(`set_game_profile ${currentForegroundPkg} ${targetPreset}`);

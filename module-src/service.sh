@@ -50,6 +50,11 @@ DAEMON="$MODDIR/bin/secretod"
 LOG=/data/local/tmp/secretod.log
 chmod 755 "$DAEMON"
 
+# Undo any interrupted session (clocks, display, apps) before the watchdog
+# starts. The daemon does this on boot too, but running it here means a daemon
+# that cannot start still leaves the phone at stock values.
+"$DAEMON" --restore >> "$LOG" 2>&1
+
 # Single-instance watchdog. Do not start duplicate daemons from repeated module hooks.
 while true; do
     # Stop for good when uninstall.sh asked us to, or when the module directory

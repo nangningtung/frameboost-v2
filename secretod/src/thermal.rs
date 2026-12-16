@@ -281,6 +281,138 @@ pub fn warn_floor_aware(warn_min: u32, game_gpu_min: u32, avg_fps: Option<f64>) 
     crate::sysfs::snap_gpu_freq(raised, game_gpu_min).clamp(warn_min, game_gpu_min)
 }
 
+// ---------------------------------------------------------------------------
+// Multi-zone temperature reads
+// ---------------------------------------------------------------------------
+//
+// The A50 exposes six thermal zones. The governor only ever needed zone0, but
+// the controller wants the full picture: the big core, the little cluster, the
+// GPU (g3d), the ISP and the ambient/battery curves all climb at different
+// rates, and a single zone can lag a real heat ramp by several seconds.
+
+/// Temperatures in milli-degrees Celsius, read from the A50 thermal zones.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Temps {
+    pub big: u32,     // thermal_zone0
+    pub little: u32,  // thermal_zone1
+    pub g3d: u32,     // thermal_zone2
+    pub isp: u32,     // thermal_zone3
+    pub ac: u32,      // thermal_zone4
+    pub battery: u32, // thermal_zone5
+}
+
+impl Temps {
+    /// Read all six zones. A zone that cannot be read yields 0.
+    pub fn read_all() -> Self {
+        let read_zone = |idx: u32| -> u32 {
+            let path = format!("/sys/class/thermal/thermal_zone{}/temp", idx);
+            crate::sysfs::read_u32(&path)
+        };
+        Temps {
+            big: read_zone(0),
+            little: read_zone(1),
+            g3d: read_zone(2),
+            isp: read_zone(3),
+            ac: read_zone(4),
+            battery: read_zone(5),
+        }
+    }
+
+    /// Highest core temperature (big/little/g3d/isp), 0 if all unreadable.
+    pub fn hottest_core(&self) -> u32 {
+        self.big.max(self.little).max(self.g3d).max(self.isp)
+    }
+
+    /// True when the primary cores (big/little/g3d) all returned a reading.
+    pub fn cores_ok(&self) -> bool {
+        self.big > 0 && self.little > 0 && self.g3d > 0
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Per-preset thermal bands
+// ---------------------------------------------------------------------------
+
+/// Thermal band for one preset.
+#[derive(Clone, Copy, Debug)]
+pub struct Thresholds {
+    pub warn_on: u32,  // milli-degree
+    pub warn_off: u32,
+    pub crit_on: u32,
+    pub crit_off: u32,
+    pub predictive: bool, // enable the predictive early WARN
+    pub fps_floor: bool,  // enable fps_floor_aware in WARN
+}
+
+impl Thresholds {
+    /// Map "BATTERY" | "BALANCED" | "PERFORMANCE" | "ESPORTS" (case-insensitive,
+    /// "ECO" == BATTERY) to the band below. Unknown -> BALANCED.
+    pub fn for_preset(preset: &str) -> Self {
+        if preset.eq_ignore_ascii_case("BATTERY") || preset.eq_ignore_ascii_case("ECO") {
+            Thresholds {
+                warn_on: 75_000,
+                warn_off: 70_000,
+                crit_on: 82_000,
+                crit_off: 78_000,
+                predictive: true,
+                fps_floor: false,
+            }
+        } else if preset.eq_ignore_ascii_case("PERFORMANCE") {
+            Thresholds {
+                warn_on: 82_000,
+                warn_off: 77_000,
+                crit_on: 90_000,
+                crit_off: 84_000,
+                predictive: false,
+                fps_floor: true,
+            }
+        } else if preset.eq_ignore_ascii_case("ESPORTS") {
+            // The controller owns the ladder; 90C is the emergency exit.
+            Thresholds {
+                warn_on: 99_000,
+                warn_off: 94_000,
+                crit_on: 90_000,
+                crit_off: 84_000,
+                predictive: false,
+                fps_floor: false,
+            }
+        } else {
+            // BALANCED, and the fallback for anything unrecognised.
+            Thresholds {
+                warn_on: 78_000,
+                warn_off: 73_000,
+                crit_on: 86_000,
+                crit_off: 80_000,
+                predictive: true,
+                fps_floor: true,
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Vendor cooling devices (IPA)
+// ---------------------------------------------------------------------------
+
+/// Cooling device nodes whose `cur_state` shows the vendor IPA throttling.
+const IPA_DEVICES: [u32; 3] = [0, 2, 3];
+
+/// True when any vendor cooling device is actively throttling (IPA engaged).
+pub fn ipa_active() -> bool {
+    ipa_engaged_count() > 0
+}
+
+/// Number of vendor cooling devices currently engaged (0..=3).
+pub fn ipa_engaged_count() -> u8 {
+    IPA_DEVICES
+        .iter()
+        .filter(|&&idx| {
+            let path = format!("/sys/class/thermal/cooling_device{}/cur_state", idx);
+            crate::sysfs::read_u32(&path) > 0
+        })
+        .count() as u8
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -358,5 +490,111 @@ mod tests {
     fn forecast_ceiling_is_physically_plausible() {
         assert!(FORECAST_CEILING > TEMP_PREDICT_WARN);
         assert!(FORECAST_CEILING <= 100_000, "a 159C forecast is nonsense");
+    }
+
+    #[test]
+    fn thresholds_map_each_preset() {
+        let battery = Thresholds::for_preset("BATTERY");
+        assert_eq!(
+            (battery.warn_on, battery.warn_off, battery.crit_on, battery.crit_off),
+            (75_000, 70_000, 82_000, 78_000)
+        );
+        assert!(battery.predictive);
+        assert!(!battery.fps_floor);
+
+        let balanced = Thresholds::for_preset("BALANCED");
+        assert_eq!(
+            (balanced.warn_on, balanced.warn_off, balanced.crit_on, balanced.crit_off),
+            (78_000, 73_000, 86_000, 80_000)
+        );
+        assert!(balanced.predictive);
+        assert!(balanced.fps_floor);
+
+        let perf = Thresholds::for_preset("PERFORMANCE");
+        assert_eq!(
+            (perf.warn_on, perf.warn_off, perf.crit_on, perf.crit_off),
+            (82_000, 77_000, 90_000, 84_000)
+        );
+        assert!(!perf.predictive);
+        assert!(perf.fps_floor);
+
+        let esports = Thresholds::for_preset("ESPORTS");
+        assert_eq!(
+            (esports.warn_on, esports.warn_off, esports.crit_on, esports.crit_off),
+            (99_000, 94_000, 90_000, 84_000)
+        );
+        assert!(!esports.predictive);
+        assert!(!esports.fps_floor);
+    }
+
+    #[test]
+    fn thresholds_eco_matches_battery() {
+        let eco = Thresholds::for_preset("eco");
+        let battery = Thresholds::for_preset("battery");
+        assert_eq!(
+            (eco.warn_on, eco.warn_off, eco.crit_on, eco.crit_off, eco.predictive, eco.fps_floor),
+            (
+                battery.warn_on,
+                battery.warn_off,
+                battery.crit_on,
+                battery.crit_off,
+                battery.predictive,
+                battery.fps_floor
+            )
+        );
+    }
+
+    #[test]
+    fn thresholds_unknown_falls_back_to_balanced() {
+        let unknown = Thresholds::for_preset("SOMETHING_ELSE");
+        let balanced = Thresholds::for_preset("BALANCED");
+        assert_eq!(
+            (unknown.warn_on, unknown.warn_off, unknown.crit_on, unknown.crit_off,
+             unknown.predictive, unknown.fps_floor),
+            (balanced.warn_on, balanced.warn_off, balanced.crit_on, balanced.crit_off,
+             balanced.predictive, balanced.fps_floor)
+        );
+    }
+
+    #[test]
+    fn hottest_core_with_zeros() {
+        let t = Temps {
+            big: 0,
+            little: 0,
+            g3d: 0,
+            isp: 0,
+            ac: 0,
+            battery: 0,
+        };
+        assert_eq!(t.hottest_core(), 0);
+        let t = Temps {
+            big: 61_000,
+            little: 58_000,
+            g3d: 64_000,
+            isp: 52_000,
+            ac: 40_000,
+            battery: 37_000,
+        };
+        assert_eq!(t.hottest_core(), 64_000);
+    }
+
+    #[test]
+    fn cores_ok_false_when_one_core_missing() {
+        let t = Temps {
+            big: 60_000,
+            little: 58_000,
+            g3d: 0,
+            isp: 52_000,
+            ac: 40_000,
+            battery: 37_000,
+        };
+        assert!(!t.cores_ok());
+        let t = Temps {
+            big: 60_000,
+            little: 58_000,
+            g3d: 64_000,
+            ..Temps::default()
+        };
+        assert!(t.cores_ok());
     }
 }

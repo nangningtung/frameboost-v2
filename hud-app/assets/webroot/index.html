@@ -5,7 +5,60 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
   <title>Secreto Space</title>
-  <link rel="stylesheet" href="style.css?v=0.1.7-clean1">
+  <link rel="stylesheet" href="style.css?v=0.1.8">
+  <style>
+    /* Preset truth-line: FPS target, smart ceiling and per-preset description */
+    .preset-meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      margin: 8px 2px 0;
+    }
+    .preset-fps-badge,
+    .preset-smart-ceiling {
+      color: var(--accent);
+      border-color: var(--accent-line);
+      background: var(--accent-soft);
+    }
+    .preset-smart-ceiling {
+      text-transform: none;
+      letter-spacing: 0.02em;
+    }
+    .preset-desc {
+      margin: 6px 2px 0;
+      font-size: 11.5px;
+      line-height: 1.45;
+      color: var(--text-mid);
+    }
+    .toast.toast-notice {
+      pointer-events: auto;
+      white-space: normal;
+      text-align: left;
+      border-radius: 18px;
+      padding: 12px 14px;
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+    }
+    .toast-notice-text {
+      flex: 1;
+      font-size: 12.5px;
+      line-height: 1.45;
+    }
+    .toast-notice-close {
+      flex: none;
+      width: 22px;
+      height: 22px;
+      line-height: 1;
+      font-size: 12px;
+      border-radius: 9999px;
+      border: 1px solid var(--line-strong);
+      background: none;
+      color: var(--text-dim);
+      cursor: pointer;
+    }
+  </style>
 </head>
 <body>
   <div class="app-container">
@@ -430,6 +483,11 @@
             <button class="preset-segment-btn" data-preset="PERFORMANCE">PERF</button>
             <button class="preset-segment-btn active" data-preset="ESPORTS">ESPORTS</button>
           </div>
+          <div class="preset-meta-row">
+            <span id="preset-fps-badge" class="badge preset-fps-badge">FPS target 60</span>
+            <span id="preset-smart-ceiling" class="badge preset-smart-ceiling">Smart ceiling aktif · 79–82°C</span>
+          </div>
+          <p id="preset-desc" class="preset-desc">60 FPS terkunci · smart ceiling 7 level · tanpa turun kecuali darurat</p>
           <p id="preset-idle-hint" class="preset-idle-hint hidden">Select a game first to change its preset.</p>
         </section>
 
@@ -860,6 +918,6 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="app.js?v=0.1.7-ui28"></script>
+  <script src="app.js?v=0.1.8"></script>
 </body>
 </html>

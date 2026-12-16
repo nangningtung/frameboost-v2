@@ -18,6 +18,15 @@ pub fn restore_from_snapshot(snap: &StockSnapshot) -> Result<(), Vec<String>> {
         errors.push(e);
     }
 
+    // 2b. Restore GPU ceiling (the floor is already back at stock, so raising
+    //     the ceiling cannot leave min > max). write_max tolerates a HAL clamp.
+    if let Err(e) = write_max(
+        "/sys/kernel/gpu/gpu_max_clock",
+        snap.gpu_max_clock,
+    ) {
+        errors.push(e);
+    }
+
     // 3. Restore CPU little (cpu0) min freq
     let c0_s = snap.cpu0_min.to_string();
     if let Err(e) = write_verified(
@@ -125,6 +134,7 @@ pub fn restore_hardcoded_stock() -> Result<(), Vec<String>> {
     let hardcoded = StockSnapshot {
         gpu_governor: "Interactive".to_string(),
         gpu_min_clock: 260000,
+        gpu_max_clock: 1053000,
         cpu0_gov: "energy_adaptive".to_string(),
         cpu0_min: 702000,
         cpu0_max: 1742000,
