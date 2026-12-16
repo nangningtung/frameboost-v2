@@ -54,10 +54,10 @@ public class OverlayService extends Service {
     private static final long IDLE_FADE_DELAY_MS = 3000L;
     private static final float IDLE_FADE_ALPHA = 0.32f;
     // When the overlay is hidden (not over a game) the daemon does not need
-    // fresh snapshot data every tick. Slow the poll to ≥1000 ms and skip the
-    // per-tick IPC fg + snapshot read so we don't hammer the daemon over
-    // IPC while the launcher or another app is in foreground. Return to
-    // 200 ms as soon as the overlay is shown again.
+    // fresh snapshot data every tick. Slow the poll to ≥1000 ms, keep only
+    // the cheap fg probe so a game launch is still detected, and skip the
+    // snapshot file read + HUD render while the launcher or another app is
+    // in foreground. Return to 200 ms as soon as the overlay is shown again.
     private static final long HIDDEN_TICK_INTERVAL_MS = 1000L;
     private static final long VISIBLE_TICK_INTERVAL_MS = 200L;
 
@@ -414,7 +414,8 @@ public class OverlayService extends Service {
             // While the overlay is hidden (launcher / another app) there is
             // nothing to draw, so poll slowly instead of opening the socket
             // five times a second. Visible states keep the 200 ms cadence.
-            final long tickMs = (state == OverlayState.HIDDEN) ? 750L : 200L;
+            final boolean hidden = state == OverlayState.HIDDEN;
+            final long tickMs = hidden ? HIDDEN_TICK_INTERVAL_MS : VISIBLE_TICK_INTERVAL_MS;
             if (!teleChecking) {
                 teleChecking = true;
                 SnapshotReader.SnapshotData data = null;
@@ -446,26 +447,47 @@ public class OverlayService extends Service {
                             }
                         }
                     }
-                    {
-                        String res = IpcClient.sendCommand("fg");
-                        if (res != null) {
-                            String pkg = new org.json.JSONObject(res).optString("pkg", "");
-                            daemonFgAt = android.os.SystemClock.elapsedRealtime();
-                            if (!pkg.equals(daemonFgPkg)) {
-                                daemonFgPkg = pkg;
-                                android.util.Log.d("SecretoOverlay", "daemon fg: " + pkg);
-                            }
+                    // Always probe fg: it is the only authoritative signal for
+                    // showing/hiding the HUD. While hidden it runs at the slow
+                    // 1000 ms cadence; the snapshot read + render below are
+                    // skipped unless the foreground is a selected game.
+                    String res = IpcClient.sendCommand("fg");
+                    if (res != null) {
+                        String pkg = new org.json.JSONObject(res).optString("pkg", "");
+                        daemonFgAt = android.os.SystemClock.elapsedRealtime();
+                        if (!pkg.equals(daemonFgPkg)) {
+                            daemonFgPkg = pkg;
+                            android.util.Log.d("SecretoOverlay", "daemon fg: " + pkg);
                         }
                     }
-                    data = SnapshotReader.read();
+                    long fgAge = android.os.SystemClock.elapsedRealtime() - daemonFgAt;
+                    boolean fgIsGame = !daemonFgPkg.isEmpty()
+                            && fgAge < (hidden ? 2500L : 1500L)
+                            && gamePkgSet.contains(daemonFgPkg);
+                    if (!hidden || fgIsGame) {
+                        data = SnapshotReader.read();
+                    }
                 } catch (Throwable t) {
                     android.util.Log.d("SecretoOverlay", "tick error: " + t);
                 } finally {
                     teleChecking = false;
                 }
                 final SnapshotReader.SnapshotData d = data;
+                final boolean skipRender = hidden && d == null;
                 handler.post(() -> {
                     try {
+                        if (skipRender) {
+                            // Hidden on a non-game app: nothing to draw. Still
+                            // enforce GONE so a stale handle cannot linger
+                            // (e.g. after a service restart).
+                            if (state == OverlayState.HIDDEN && overlayRoot != null
+                                    && overlayRoot.getVisibility() != View.GONE) {
+                                resetPanel();
+                                overlayRoot.setVisibility(View.GONE);
+                                updateEdgeStrip();
+                            }
+                            return;
+                        }
                         applyHudData(d);
                     } catch (Throwable t) {
                         android.util.Log.d("SecretoOverlay", "apply error: " + t);

@@ -1570,12 +1570,11 @@
     autoBypassLoading = false;
     const j = parseCmdResult(raw);
     if (!j || String(j.status || "").toLowerCase() !== "ok") {
-      autoBypassMap = {};
+      delete autoBypassMap[pkg];
       paintAutoBypass(pkg);
       showToast("Auto-bypass gagal dimuat: " + cmdErrorMessage(raw));
       return;
     }
-    autoBypassMap = {};
     autoBypassMap[j.pkg || pkg] = !!j.auto_bypass;
     if (selectedGamePkg === pkg) paintAutoBypass(pkg);
   }
