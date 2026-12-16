@@ -1228,8 +1228,10 @@ fn handle_client(
             }
             "fps" => {
                 let mut pkg = GameDetector::get_foreground_pkg_cached();
-                if pkg.is_empty() {
-                    pkg = crate::session::active_pkg().unwrap_or_default();
+                if pkg.is_empty() || pkg == "com.secreto.space" {
+                    if let Some(active) = crate::session::active_pkg() {
+                        pkg = active;
+                    }
                 }
                 let rep = measure_fps(&pkg);
                 serde_json::to_string(&rep).unwrap_or_default()

@@ -508,7 +508,14 @@ mod tests {
 
     #[test]
     fn first_package_finds_a_dotted_name() {
-        assert_eq!(first_package(&utf16("com.foo.bar")), Some("com.foo.bar".to_string()));
+        let mut blob = utf16("com.foo.bar");
+        blob.extend_from_slice(&[0, 0]);
+        assert_eq!(first_package(&blob), Some("com.foo.bar".to_string()));
+    }
+
+    #[test]
+    fn first_package_rejects_truncated_prefix() {
+        assert_eq!(first_package(&utf16("com.mo")), None);
     }
 
     #[test]
@@ -527,6 +534,7 @@ mod tests {
         let mut blob = utf16("android.intent.action.MAIN");
         blob.extend_from_slice(&[0, 0]);
         blob.extend_from_slice(&utf16("com.foo.bar"));
+        blob.extend_from_slice(&[0, 0]);
         assert_eq!(first_package(&blob), Some("com.foo.bar".to_string()));
     }
 

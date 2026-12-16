@@ -72,6 +72,9 @@ pub struct GameDetector {
     /// Prevents 4x/sec dumpsys/cmd-game/pidof forays while any non-game app
     /// (browser, WA, IG, ...) stays foreground. TTL 60 s.
     neg_cache: HashMap<String, Instant>,
+    /// Throttle the cheap engine re-probe for negative-cached packages so a
+    /// long-lived non-game foreground does not fork `ps` every 250 ms tick.
+    neg_probe_at: Option<Instant>,
 }
 
 static FG_CACHE: std::sync::Mutex<Option<(std::time::Instant, String)>> =
@@ -101,6 +104,7 @@ impl GameDetector {
             auto_games: auto,
             disabled_games: disabled,
             neg_cache: HashMap::new(),
+            neg_probe_at: None,
         }
     }
 
@@ -414,8 +418,17 @@ impl GameDetector {
         // cheap /proc check one chance to promote it before returning false.
         if let Some(at) = self.neg_cache.get(pkg).copied() {
             if at.elapsed() < Duration::from_secs(60) {
-                self.try_promote_negative_cache(pkg);
-                return Some(self.auto_games.contains(pkg));
+                let now = Instant::now();
+                let due = self
+                    .neg_probe_at
+                    .map(|t| now.duration_since(t) >= Duration::from_secs(5))
+                    .unwrap_or(true);
+                if due {
+                    self.neg_probe_at = Some(now);
+                    self.try_promote_negative_cache(pkg);
+                    return Some(self.auto_games.contains(pkg));
+                }
+                return Some(false);
             }
         }
         // Cepat tolak jika ini jelas-jelas sistem/launcher

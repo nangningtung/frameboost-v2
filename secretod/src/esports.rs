@@ -431,42 +431,27 @@ mod tests {
     }
 
     #[test]
-    fn two_hot_samples_drop_one_rung() {
+    fn hot_samples_and_ipa_stay_at_peak_l0() {
         let mut c = Ctrl::new();
         let mut t = cool();
         t.big = 83000;
         assert_eq!(c.decide(0, &t, 0), Decision::Hold);
-        assert_eq!(c.decide(250, &t, 0), Decision::Apply(1));
-        assert_eq!(c.level(), 1);
+        assert_eq!(c.decide(250, &t, 0), Decision::Hold);
+        assert_eq!(c.decide(500, &t, 3), Decision::Hold);
+        assert_eq!(c.level(), 0);
+        assert_eq!(c.ipa_events, 0);
     }
 
     #[test]
-    fn climbs_only_after_six_seconds_cool() {
+    fn battery_guard_recovers_to_peak_after_cool() {
         let mut c = Ctrl::new();
         let t = cool();
-        // Force one rung down first.
-        let mut hot = cool();
-        hot.g3d = 88000;
-        c.decide(0, &hot, 0);
-        assert_eq!(c.decide(250, &hot, 0), Decision::Apply(1));
+        let mut hot_bat = cool();
+        hot_bat.battery = 45000;
+        assert_eq!(c.decide(0, &hot_bat, 0), Decision::Apply(4));
+        assert_eq!(c.level(), 4);
         assert_eq!(c.decide(500, &t, 0), Decision::Hold);
-        assert_eq!(c.decide(6000, &t, 0), Decision::Hold);
-        assert_eq!(c.decide(6499, &t, 0), Decision::Hold);
-        assert_eq!(c.decide(6500, &t, 0), Decision::Apply(0));
-    }
-
-    #[test]
-    fn ipa_drops_two_rungs_on_rising_edge() {
-        let mut c = Ctrl::new();
-        let t = cool();
-        assert_eq!(c.decide(0, &t, 1), Decision::Apply(2));
-        assert_eq!(c.level(), 2);
-        assert_eq!(c.ipa_events, 1);
-        // Still engaged: no immediate second drop.
-        assert_eq!(c.decide(250, &t, 1), Decision::Hold);
-        // Still engaged after 2 s: one more rung.
-        assert_eq!(c.decide(2250, &t, 1), Decision::Apply(3));
-        assert_eq!(c.ipa_events, 2);
+        assert_eq!(c.decide(6500, &t, 0), Decision::Apply(3));
     }
 
     #[test]

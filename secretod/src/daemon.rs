@@ -486,20 +486,6 @@ impl AutoDaemon {
         rep.success
     }
 
-    /// Keep a runtime profile change aligned with the ESPORTS restore state.
-    /// A repeated Emergency decision is idempotent at the controller level, so
-    /// this only clears `esports_restored` once the latch actually released.
-    fn reconcile_esports_state(&mut self, latched: bool, emergency_active: bool) {
-        let smart = self
-            .active_profile
-            .as_ref()
-            .map(|p| p.preset == "ESPORTS")
-            .unwrap_or(false);
-        if smart && !latched && !emergency_active {
-            self.esports_restored = false;
-        }
-    }
-
     fn keepalive_apply(&self) {
         if let Some(prof) = &self.active_profile {
             if !self.harmony_apply_allowed() {
@@ -638,17 +624,12 @@ impl AutoDaemon {
             self.ctrl = Some(Ctrl::new());
         }
         // The controller processes latch cool-down/release before the repeated
-        // emergency guard. Re-evaluate AFTER that tick so a single incident
-        // cannot hold `esports_restored` forever.
-        let (latched, emergency_active) = match self.ctrl.as_ref() {
-            Some(c) => (c.is_latched(), c.is_emergency_active()),
-            None => return,
-        };
-        self.reconcile_esports_state(latched, emergency_active);
-        let (dec, lvl, _latched, emergency_active) = match self.ctrl.as_mut() {
+        // emergency guard; `esports_restored` is cleared only when a new rung
+        // is actually applied (Decision::Apply), not while waiting to climb.
+        let (dec, lvl) = match self.ctrl.as_mut() {
             Some(c) => {
                 let dec = c.decide(now_ms, &temps, ipa);
-                (dec, c.level(), c.is_latched(), c.is_emergency_active())
+                (dec, c.level())
             }
             None => return,
         };
@@ -665,9 +646,9 @@ impl AutoDaemon {
                 let _ = self.apply_profile_gated(&boost);
             }
             Decision::Emergency(why) => {
-                // Repeating an emergency decision while already restored is a
-                // no-op: the latch keeps us here and the restore already ran.
-                if !self.esports_restored && !emergency_active {
+                // First emergency restores stock; repeated decisions while
+                // `esports_restored` is already true are a no-op.
+                if !self.esports_restored {
                     self.restore_emergency(why);
                 }
             }
