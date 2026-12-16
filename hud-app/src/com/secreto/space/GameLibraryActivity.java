@@ -35,6 +35,15 @@ public class GameLibraryActivity extends Activity {
     private GridLayout grid;
     private TextView statusText;
     private Handler handler = new Handler(Looper.getMainLooper());
+    private final java.util.concurrent.ExecutorService ipcExec =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
+
+    @Override
+    protected void onDestroy() {
+        try { handler.removeCallbacksAndMessages(null); } catch (Throwable ignored) {}
+        try { ipcExec.shutdownNow(); } catch (Throwable ignored) {}
+        super.onDestroy();
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -119,10 +128,10 @@ public class GameLibraryActivity extends Activity {
     }
 
     private void loadGames() {
-        new Thread(() -> {
+        ipcExec.execute(() -> {
             String res = IpcClient.sendCommand("list_games");
-            handler.post(() -> renderGames(res));
-        }).start();
+            if (!ipcExec.isShutdown()) handler.post(() -> renderGames(res));
+        });
     }
 
     private void renderGames(String res) {

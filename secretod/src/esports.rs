@@ -143,7 +143,7 @@ impl Ctrl {
 
     /// Advance one tick. `now_ms` is monotonic; `ipa` is the number of vendor
     /// cooling devices engaged (0..=3).
-    pub fn decide(&mut self, now_ms: u64, t: &Temps, ipa: u8) -> Decision {
+    pub fn decide(&mut self, now_ms: u64, t: &Temps, _ipa: u8) -> Decision {
         // 0. Unreadable primary cores: hold, then bail out if it persists.
         if !t.cores_ok() {
             self.missing_ticks = self.missing_ticks.saturating_add(1);
@@ -206,48 +206,11 @@ impl Ctrl {
             }
         }
 
-        // 4. Vendor IPA engaged: react on the rising edge, and keep stepping
-        //    down slowly while it stays engaged.
-        if ipa > 0 {
-            self.cool_since = None;
-            let rising = !self.ipa_was_active;
-            let can_redrop = self
-                .last_down_ms
-                .map(|last| now_ms.saturating_sub(last) >= IPA_REDROP_MS)
-                .unwrap_or(true);
-            if rising || can_redrop {
-                self.ipa_was_active = true;
-                self.ipa_events = self.ipa_events.saturating_add(1);
-                self.last_down_ms = Some(now_ms);
-                self.down_streak = 0;
-                let drop = if rising { IPA_DROP } else { 1 };
-                let target = (self.level + drop).min(LEVELS.len() - 1);
-                if let Some(idx) = self.move_to(target) {
-                    return Decision::Apply(idx);
-                }
-            }
-            return Decision::Hold;
-        }
+        // 4. ESPORTS is intentionally force-max even when hot: core/IPA heat
+        //    does NOT step down the ladder. Only the battery/charger/sensor
+        //    safety above may move off L0. The vendor thermal kernel remains the
+        //    final hardware clamp.
         self.ipa_was_active = false;
-
-        // 5. Heated: two consecutive samples count as one rung down.
-        let hot = t.big >= BIG_DOWN || t.g3d >= G3D_DOWN || t.little >= LITTLE_DOWN;
-        if hot {
-            self.down_streak = self.down_streak.saturating_add(1);
-            let interval_ok = self
-                .last_down_ms
-                .map(|last| now_ms.saturating_sub(last) >= MIN_DOWN_INTERVAL_MS)
-                .unwrap_or(true);
-            if self.down_streak >= DOWN_STREAK && interval_ok && self.level + 1 < LEVELS.len() {
-                self.down_streak = 0;
-                self.last_down_ms = Some(now_ms);
-                self.cool_since = None;
-                if let Some(idx) = self.move_to(self.level + 1) {
-                    return Decision::Apply(idx);
-                }
-            }
-            return Decision::Hold;
-        }
         self.down_streak = 0;
 
         // 6. Cool enough, long enough, and allowed to climb.
@@ -585,12 +548,13 @@ mod tests {
     }
 
     #[test]
-    fn hot_core_steps_down_instead_of_emergency() {
+    fn hot_core_stays_at_peak_l0() {
         let mut c = Ctrl::new();
         let mut t = cool();
         t.big = 91000;
         assert_eq!(c.decide(0, &t, 0), Decision::Hold);
-        assert_eq!(c.decide(250, &t, 0), Decision::Apply(1));
+        assert_eq!(c.decide(250, &t, 3), Decision::Hold);
+        assert_eq!(c.level(), 0);
         assert_eq!(c.emergency_count, 0);
         assert!(!c.is_latched());
     }

@@ -52,47 +52,28 @@ $apkSource = "$root\module-src\SecretoSpace.apk"
 if (-not (Test-Path $apkSource)) { $apkSource = "$root\hud-app\SecretoSpace.apk" }
 if (-not (Test-Path $apkSource)) { throw "APK not found at $apkSource" }
 
-$apkVersionCode = $null
-$apkSigner = $null
 $installedProps = (& $adb -s $Serial shell dumpsys package com.secreto.space) -join "`n"
+$apkVersionCode = $null
 $versionMatch = [regex]::Match($installedProps, '(?m)^\s*versionCode=(\d+)')
 if ($versionMatch.Success) { $apkVersionCode = [int]$versionMatch.Groups[1].Value }
-$signerMatch = [regex]::Match($installedProps, 'signatures=PackageSignatures\{[^}]*signatures:\[([0-9a-fA-F]+)\]')
-if ($signerMatch.Success) { $apkSigner = $signerMatch.Groups[1].Value.ToLowerInvariant() }
 
-$apkSignerFromZip = $null
-$keytool = Get-Command keytool -ErrorAction SilentlyContinue
-if ($keytool) {
-    $signerFile = Join-Path $env:TEMP "secreto-deploy-signer.txt"
-    & $keytool.Source -printcert -jarfile $apkSource > $signerFile 2>$null
-    $apkSignerSha1 = ((Get-Content $signerFile -Raw -ErrorAction SilentlyContinue) -split "`r?`n" | Where-Object { $_ -match 'SHA1:' } | Select-Object -First 1)
-    Remove-Item $signerFile -ErrorAction SilentlyContinue
-    if ($apkSignerSha1) {
-        $sha1Hex = (($apkSignerSha1 -replace '.*SHA1:\s*', '').Trim() -replace ':', '')
-        if ($sha1Hex.Length -eq 40) {
-            # PackageManager displays the low nibble of each SHA-1 byte.
-            $digits = '0123456789abcdef'
-            $signerNibbles = @(for ($i = 0; $i -lt $sha1Hex.Length; $i += 2) { $digits[[Convert]::ToInt32($sha1Hex.Substring($i + 1, 1), 16)] })
-            $apkSignerFromZip = -join $signerNibbles
-        }
+# Try an in-place update first so a false-positive signer check never wipes
+# app data. Only uninstall when PackageManager explicitly rejects the update
+# for an incompatible signature/version.
+$installOutput = (& $adb -s $Serial install -r -d -g $apkSource 2>&1) -join "`n"
+if ($LASTEXITCODE -ne 0) {
+    if ($installOutput -match 'INSTALL_FAILED_UPDATE_INCOMPATIBLE|INSTALL_FAILED_VERSION_DOWNGRADE|signatures do not match') {
+        Write-Host "Incompatible installed APK; uninstalling com.secreto.space then reinstalling"
+        & $adb -s $Serial uninstall com.secreto.space 2>$null | Out-Null
+        $installOutput = (& $adb -s $Serial install -d -g $apkSource 2>&1) -join "`n"
     }
-}
-if ($apkSigner -and $apkSignerFromZip -and $apkSignerFromZip -ne $apkSigner) {
-    Write-Host "APK signer changed; uninstalling incompatible com.secreto.space"
-    & $adb -s $Serial uninstall com.secreto.space | Out-Null
-    $apkVersionCode = $null
-    $apkSigner = $null
-}
-
-if ($apkVersionCode -and $apkVersionCode -ge 1010) {
-    Write-Host "Installing APK over existing com.secreto.space (versionCode $apkVersionCode)"
-    & $adb -s $Serial install -r -d -g $apkSource
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host $installOutput
+        throw "APK install failed (adb exit $LASTEXITCODE)"
+    }
 } else {
-    Write-Host "Installing APK with user permissions granted"
-    & $adb -s $Serial uninstall com.secreto.space 2>$null | Out-Null
-    & $adb -s $Serial install -d -g $apkSource
+    Write-Host $installOutput
 }
-if ($LASTEXITCODE -ne 0) { throw "APK install failed (adb exit $LASTEXITCODE)" }
 
 & $adb -s $Serial shell appops set com.secreto.space SYSTEM_ALERT_WINDOW allow | Out-Null
 & $adb -s $Serial shell cmd deviceidle whitelist +com.secreto.space | Out-Null

@@ -6,7 +6,7 @@
 //! any app is touched, so a crash or a reboot can always undo the sleep.
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::io::Write;
 use std::path::Path;
@@ -64,6 +64,9 @@ struct Active {
     started_at: u64,
     fps_sum: f64,
     fps_n: u64,
+    /// Last few measured FPS windows; used by the thermal floor predictor so
+    /// a long session does not average away a fresh stutter.
+    fps_recent: VecDeque<f64>,
     /// Frame-time histogram in integer milliseconds, merged from every window
     /// of the session. A session-wide 1% low needs the whole distribution, not
     /// an average of per-window worst frames.
@@ -125,6 +128,8 @@ pub struct SessionInfo {
     pub elapsed_s: u64,
     pub slept_apps: usize,
     pub avg_fps: Option<f64>,
+    #[serde(default)]
+    pub recent_fps: Option<f64>,
     pub p1_low: Option<f64>,
     pub jank_pct: Option<f64>,
     pub max_temp_c: f64,
@@ -286,6 +291,7 @@ pub fn start(pkg: &str, preset: &str) -> bool {
         started_at,
         fps_sum: 0.0,
         fps_n: 0,
+        fps_recent: VecDeque::new(),
         hist: HashMap::new(),
         jank: 0,
         frames: 0,
@@ -391,6 +397,10 @@ pub fn sample(rep: &FpsReport, temp_mc: u32, battery: i32, state: &str) {
             if fps > 0.0 {
                 a.fps_sum += fps;
                 a.fps_n += 1;
+                a.fps_recent.push_back(fps);
+                while a.fps_recent.len() > 10 {
+                    a.fps_recent.pop_front();
+                }
             }
         }
     }
@@ -457,6 +467,11 @@ pub fn info() -> SessionInfo {
         elapsed_s: epoch().saturating_sub(a.started_at),
         slept_apps: a.slept,
         avg_fps: avg,
+        recent_fps: if a.fps_recent.is_empty() {
+            None
+        } else {
+            Some(round1(a.fps_recent.iter().sum::<f64>() / a.fps_recent.len() as f64))
+        },
         p1_low: p1_low_from(avg, &a.hist),
         jank_pct: if a.frames > 0 {
             Some(round1((a.jank as f64 * 100.0 / a.frames as f64).min(100.0)))

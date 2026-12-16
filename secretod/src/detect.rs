@@ -397,7 +397,7 @@ impl GameDetector {
     }
 
     /// Fast in-memory check without shell probes (only needs read lock)
-    pub fn is_game_fast(&self, pkg: &str) -> Option<bool> {
+    pub fn is_game_fast(&mut self, pkg: &str) -> Option<bool> {
         if pkg.is_empty() || self.disabled_games.contains(pkg) {
             return Some(false);
         }
@@ -414,10 +414,8 @@ impl GameDetector {
         // cheap /proc check one chance to promote it before returning false.
         if let Some(at) = self.neg_cache.get(pkg).copied() {
             if at.elapsed() < Duration::from_secs(60) {
-                if Self::check_engine_proc(pkg) {
-                    return Some(true);
-                }
-                return Some(false);
+                self.try_promote_negative_cache(pkg);
+                return Some(self.auto_games.contains(pkg));
             }
         }
         // Cepat tolak jika ini jelas-jelas sistem/launcher

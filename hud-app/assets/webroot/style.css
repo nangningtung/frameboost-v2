@@ -4109,3 +4109,8 @@ body {
 }
 .export-legend .lg-warn { background: #f2b34c; }
 .export-legend .lg-crit { background: #f26c6c; }
+
+/* P3 utility styles used by dynamic WebUI elements */
+.inline-launch { display: inline-flex; align-items: center; gap: 6px; }
+.btn-sm { min-height: 36px; padding: 6px 10px; font-size: 12px; line-height: 1.2; }
+.harmony-conflict { border-left: 3px solid var(--warn); padding-left: 8px; }

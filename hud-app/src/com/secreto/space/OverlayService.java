@@ -262,7 +262,12 @@ public class OverlayService extends Service {
         super.onCreate();
         running = true;
         createNotificationChannel();
-        startForeground(1, createNotification());
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(1, createNotification(),
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+        } else {
+            startForeground(1, createNotification());
+        }
 
         SharedPreferences prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         autoHide = prefs.getBoolean("auto_hide", true);

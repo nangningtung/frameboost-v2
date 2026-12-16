@@ -271,7 +271,8 @@ fn layer_window(
         return None;
     }
     let d_frames = dump.total_frames.saturating_sub(prev.frames);
-    let fps = (d_frames as f64 / d_sec).min(120.0);
+    let cap = 1000.0 / vsync_ms().max(1.0) * 1.2;
+    let fps = (d_frames as f64 / d_sec).min(cap);
     Some((
         d_frames,
         fps,
@@ -602,7 +603,8 @@ fn measure_fps_gfxinfo(pkg: &str) -> FpsReport {
     }
 
     let fps_val = if window_s >= MIN_WINDOW_S {
-        ((d_frames as f64 / window_s).min(120.0) * 10.0).round() / 10.0
+        let cap = 1000.0 / vsync_ms().max(1.0) * 1.2;
+        ((d_frames as f64 / window_s).min(cap) * 10.0).round() / 10.0
     } else {
         // First poll after a reset: the counter covers every frame since the
         // last reset, so the cumulative average is the only rate available.

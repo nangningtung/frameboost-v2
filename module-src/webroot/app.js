@@ -255,10 +255,14 @@
 
   tabs.forEach((tab) => {
     tab.addEventListener("click", () => {
-      tabs.forEach((t) => t.classList.remove("active"));
+      tabs.forEach((t) => {
+        t.classList.remove("active");
+        t.setAttribute("aria-selected", "false");
+      });
       panels.forEach((p) => p.classList.remove("active"));
 
       tab.classList.add("active");
+      tab.setAttribute("aria-selected", "true");
       const target = document.getElementById(tab.dataset.tab);
       if (target) {
         target.classList.add("active");
@@ -1737,7 +1741,8 @@
       : (globalPreset || "BALANCED");
     if (heroPresetTag) heroPresetTag.textContent = activePreset;
     paintPresetSegments(activePreset);
-    document.getElementById("preset-idle-hint")?.classList.add("hidden");
+    const idleHint = document.getElementById("preset-idle-hint");
+    if (idleHint) idleHint.classList.toggle("hidden", !!currentForegroundPkg);
 
     // Badges
     if (heroStutterGov) {
@@ -3026,21 +3031,35 @@
   });
 
   // Toggle Add Modal
+  let addModalReturnFocus = null;
+  function openAddGameModal() {
+    if (!addGameModal) return;
+    addModalReturnFocus = document.activeElement;
+    addGameModal.classList.remove("hidden");
+    loadInstalledApps();
+    setTimeout(() => { try { customPkgInput?.focus(); } catch (e) {} }, 50);
+  }
+  function closeAddGameModal() {
+    if (!addGameModal) return;
+    addGameModal.classList.add("hidden");
+    try { addModalReturnFocus?.focus?.(); } catch (e) {}
+    addModalReturnFocus = null;
+  }
   btnToggleAddDrawer?.addEventListener("click", () => {
-    addGameModal?.classList.toggle("hidden");
-    if (!addGameModal?.classList.contains("hidden")) {
-      loadInstalledApps();
-    }
+    if (addGameModal?.classList.contains("hidden")) openAddGameModal();
+    else closeAddGameModal();
   });
 
-  btnCancelAddGame?.addEventListener("click", () => {
-    addGameModal?.classList.add("hidden");
-  });
+  btnCancelAddGame?.addEventListener("click", closeAddGameModal);
 
   // Tapping the backdrop closes the sheet.
   addGameModal?.addEventListener("click", (e) => {
-    if (e.target === addGameModal) {
-      addGameModal.classList.add("hidden");
+    if (e.target === addGameModal) closeAddGameModal();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      if (addGameModal && !addGameModal.classList.contains("hidden")) closeAddGameModal();
+      if (typeof closeExportModal === "function") closeExportModal();
     }
   });
 
@@ -3945,6 +3964,28 @@
   });
 
   updateHudToggleState();
+
+  // Auto-hide toggle (HUD pref read by OverlayService)
+  function updateAutoHideToggleState() {
+    const btn = document.getElementById("btn-toggle-autohide");
+    const txt = document.getElementById("autohide-status-text");
+    if (!btn || !txt) return;
+    if (window._nativeBridge && typeof window._nativeBridge.getAutoHide === "function") {
+      const on = !!window._nativeBridge.getAutoHide();
+      btn.classList.toggle("off", !on);
+      btn.setAttribute("aria-checked", on ? "true" : "false");
+      txt.textContent = on ? "ON" : "OFF";
+    }
+  }
+  document.getElementById("btn-toggle-autohide")?.addEventListener("click", () => {
+    if (window._nativeBridge && typeof window._nativeBridge.setAutoHide === "function") {
+      const next = !window._nativeBridge.getAutoHide();
+      window._nativeBridge.setAutoHide(next);
+      setTimeout(updateAutoHideToggleState, 250);
+      showToast(next ? "Auto-hide aktif." : "Auto-hide nonaktif: HUD selalu tampil.");
+    }
+  });
+  updateAutoHideToggleState();
 
 
   // Open app on Games tab with carousel by default

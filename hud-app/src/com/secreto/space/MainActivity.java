@@ -1,7 +1,9 @@
 package com.secreto.space;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
@@ -39,7 +41,9 @@ public class MainActivity extends Activity {
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(true);
-        settings.setAllowContentAccess(true);
+        settings.setAllowContentAccess(false);
+        settings.setAllowFileAccessFromFileURLs(false);
+        settings.setAllowUniversalAccessFromFileURLs(false);
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         settings.setDisplayZoomControls(false);
         settings.setSupportZoom(false);
@@ -58,14 +62,15 @@ public class MainActivity extends Activity {
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, String url) {
-                if (url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
+                if (url == null) return true;
+                if (url.startsWith("file:///android_asset/webroot/")) return false;
+                if (url.startsWith("http://") || url.startsWith("https://")) {
                     try {
                         Intent i = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url));
                         startActivity(i);
-                        return true;
                     } catch (Exception ignored) {}
                 }
-                return false;
+                return true;
             }
         });
 
@@ -85,13 +90,11 @@ public class MainActivity extends Activity {
             }
         }
 
-        // Proactively request Superuser from KernelSU/Magisk so the app is recognized as root
-        new Thread(() -> {
-            try {
-                Process p = Runtime.getRuntime().exec(new String[]{"su", "-c", "id"});
-                p.waitFor();
-            } catch (Exception ignored) {}
-        }).start();
+        // Runtime notification permission for the foreground HUD service.
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1001);
+        }
     }
 
     private boolean isHudMasterEnabled() {

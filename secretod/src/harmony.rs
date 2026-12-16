@@ -20,7 +20,7 @@ const HARMONY_MODE_FILE: &str = "/data/adb/secreto_space/harmony.json";
 const JOURNAL_PATH: &str = "/data/adb/secreto_space/harmony_journal.jsonl";
 const JOURNAL_MAX_LINES: usize = 500;
 const RSS_OVERHEAD_KB: u64 = 100 * 1024;
-pub const CACHE_TTL: Duration = Duration::from_secs(10);
+pub const CACHE_TTL: Duration = Duration::from_secs(30);
 /// Harmony tick runs every 250 ms while a game is active. Rewriting the
 /// journal four times per second for the same condition caused avoidable
 /// flash churn; one marker per 30 s is enough for drift visibility.

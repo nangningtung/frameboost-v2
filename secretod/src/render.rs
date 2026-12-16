@@ -193,7 +193,13 @@ pub fn status() -> RenderStatus {
 /// Store the mode for one game. Applies or clears it immediately when that
 /// game is the one running right now.
 pub fn set(pkg: &str, mode: &str) -> Result<(), String> {
-    if pkg.is_empty() || !pkg.contains('.') {
+    let valid = !pkg.is_empty()
+        && pkg.len() <= 128
+        && pkg.contains('.')
+        && pkg
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_');
+    if !valid {
         return Err("invalid package".to_string());
     }
     let mode = mode.trim().to_ascii_lowercase();

@@ -214,6 +214,8 @@ for ($i = $logLines.Count - 1; $i -ge 0; $i--) {
 if ($startIdx -ge 0) { $logLines = @($logLines[$startIdx..($logLines.Count - 1)]) }
 $logErrors = @($logLines | Where-Object { $_ -match 're-apply' }).Count
 Add-Result "no keepalive errors" ($logErrors -eq 0) ("count=$logErrors of " + $logLines.Count + " lines")
+$logRejected = @($logLines | Where-Object { $_ -match 'ipc: rejected|panicked at|another daemon holds' }).Count
+Add-Result "no ipc/panic errors" ($logRejected -eq 0) ("count=$logRejected")
 
 # Report
 Write-Host ""

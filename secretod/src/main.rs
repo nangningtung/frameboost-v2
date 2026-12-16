@@ -68,7 +68,10 @@ extern "C" {
         optval: *mut c_void,
         optlen: *mut u32,
     ) -> c_int;
+    fn chown(path: *const c_char, owner: u32, group: u32) -> c_int;
 }
+use std::ffi::CString;
+use std::os::raw::c_char;
 
 /// Credentials recorded by the kernel when the peer called connect(). This is
 /// the only trustworthy way to distinguish the HUD app (its own uid) from a
@@ -1141,7 +1144,7 @@ fn handle_client(
         let list: Vec<String> = val
             .split(',')
             .map(|s| s.trim().to_string())
-            .filter(|s| s.contains('.'))
+            .filter(|s| valid_pkg(s))
             .collect();
         match crate::apps::set_whitelist(&list) {
             Ok(_) => format!(
@@ -1224,7 +1227,10 @@ fn handle_client(
                 }
             }
             "fps" => {
-                let pkg = GameDetector::get_foreground_pkg_cached();
+                let mut pkg = GameDetector::get_foreground_pkg_cached();
+                if pkg.is_empty() {
+                    pkg = crate::session::active_pkg().unwrap_or_default();
+                }
                 let rep = measure_fps(&pkg);
                 serde_json::to_string(&rep).unwrap_or_default()
             }
@@ -1338,7 +1344,21 @@ fn main() {
     // never closed (panic, OOM kill, reboot). Two in a row degrade the game.
     let _ = crate::esports::on_boot();
 
-    let _ = fs::set_permissions(SOCK_PATH, fs::Permissions::from_mode(0o666));
+    let app_uid = allowed_peer_uids().into_iter().find(|u| *u != 0);
+    let socket_mode = match app_uid {
+        Some(gid) => {
+            let cpath = CString::new(SOCK_PATH).unwrap_or_default();
+            let rc = unsafe { chown(cpath.as_ptr(), 0, gid) };
+            if rc == 0 {
+                0o660
+            } else {
+                log_line("ipc: chown socket to app gid failed, keeping 0666 + SO_PEERCRED");
+                0o666
+            }
+        }
+        None => 0o666,
+    };
+    let _ = fs::set_permissions(SOCK_PATH, fs::Permissions::from_mode(socket_mode));
 
     let start = Instant::now();
     let running = Arc::new(AtomicBool::new(true));

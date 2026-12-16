@@ -30,7 +30,7 @@ fn warn_boost(prof: &GameProfile, raise_floor: bool) -> BoostProfile {
         _ => (572000, 1664000), // BALANCED
     };
     let gpu_min = if raise_floor {
-        crate::thermal::warn_floor_aware(prof.warn_min, prof.gpu_min, crate::session::info().avg_fps)
+        crate::thermal::warn_floor_aware(prof.warn_min, prof.gpu_min, crate::session::info().recent_fps.or(crate::session::info().avg_fps))
     } else {
         prof.warn_min
     };
@@ -188,7 +188,7 @@ impl AutoDaemon {
         }
 
         let fast_check = {
-            let det = self.detector.read().unwrap_or_else(|e| e.into_inner());
+            let mut det = self.detector.write().unwrap_or_else(|e| e.into_inner());
             det.is_game_fast(&fg)
         };
         let is_game = if paused {
@@ -528,7 +528,7 @@ impl AutoDaemon {
             };
             let target = if self.state == DaemonState::Warn {
                 if th.fps_floor {
-                    crate::thermal::warn_floor_aware(prof.warn_min, prof.gpu_min, crate::session::info().avg_fps)
+                    crate::thermal::warn_floor_aware(prof.warn_min, prof.gpu_min, crate::session::info().recent_fps.or(crate::session::info().avg_fps))
                 } else {
                     prof.warn_min
                 }

@@ -34,15 +34,18 @@ OLD_DATA_OK=1
 
 if [ -d "$OLD_DATA" ]; then
     ui_print "- Migrating data from the old module"
-    for f in game_profiles.json stock_snapshot.json config.sh games.list custom_games.list auto_games.list disabled_games.list; do
-        if [ -f "$OLD_DATA/$f" ] && [ ! -f "$NEW_DATA/$f" ]; then
-            if cp -f "$OLD_DATA/$f" "$NEW_DATA/$f" 2>/dev/null && { [ -s "$NEW_DATA/$f" ] || [ ! -s "$OLD_DATA/$f" ]; }; then
-                ui_print "  migrated $f"
-            else
-                rm -f "$NEW_DATA/$f"
-                ui_print "! Failed to migrate $f; keeping old data"
-                OLD_DATA_OK=0
-            fi
+    for f in "$OLD_DATA"/*; do
+        [ -f "$f" ] || continue
+        name=$(basename "$f")
+        if [ -f "$NEW_DATA/$name" ]; then
+            continue
+        fi
+        if cp -f "$f" "$NEW_DATA/$name" 2>/dev/null && { [ -s "$NEW_DATA/$name" ] || [ ! -s "$f" ]; }; then
+            ui_print "  migrated $name"
+        else
+            rm -f "$NEW_DATA/$name"
+            ui_print "! Failed to migrate $name; keeping old data"
+            OLD_DATA_OK=0
         fi
     done
     if [ "$OLD_DATA_OK" = "1" ]; then

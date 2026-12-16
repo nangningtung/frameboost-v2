@@ -323,11 +323,11 @@
         </div>
 
         <!-- Add Game Modal -->
-        <div id="add-game-modal" class="modal-backdrop hidden">
+        <div id="add-game-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="add-game-title">
           <div class="modal-sheet">
             <div class="modal-handle"></div>
             <div class="drawer-head">
-              <span class="drawer-title">Add game</span>
+              <span class="drawer-title" id="add-game-title">Add game</span>
               <button id="btn-cancel-add-game" class="btn-icon-only" aria-label="Close">✕</button>
             </div>
             <select id="installed-apps-select" class="hud-select" aria-label="Select installed app">
@@ -496,6 +496,15 @@
               HUD <span id="hud-status-text">ON</span>
             </button>
           </div>
+          <div class="action-card">
+            <div class="action-info">
+              <div class="action-title">Auto-hide outside games</div>
+              <div class="action-desc">Hide the bubble over launcher and non-game apps automatically.</div>
+            </div>
+            <button id="btn-toggle-autohide" class="btn-hud-pill" role="switch" aria-checked="true" title="Toggle auto-hide">
+              AUTO <span id="autohide-status-text">ON</span>
+            </button>
+          </div>
         </section>
 
         <!-- Performance profile -->
@@ -508,13 +517,13 @@
             <button class="preset-segment-btn" data-preset="BATTERY">ECO</button>
             <button class="preset-segment-btn" data-preset="BALANCED">BAL</button>
             <button class="preset-segment-btn" data-preset="PERFORMANCE">PERF</button>
-            <button class="preset-segment-btn active" data-preset="ESPORTS">ESPORTS</button>
+            <button class="preset-segment-btn" data-preset="ESPORTS">ESPORTS</button>
           </div>
           <div class="preset-meta-row">
-            <span id="preset-fps-badge" class="badge preset-fps-badge">FPS target 60</span>
-            <span id="preset-smart-ceiling" class="badge preset-smart-ceiling">Smart ceiling aktif · 79–82°C</span>
+            <span id="preset-fps-badge" class="badge preset-fps-badge">FPS target —</span>
+            <span id="preset-smart-ceiling" class="badge preset-smart-ceiling hidden">Smart ceiling aktif · 79–82°C</span>
           </div>
-          <p id="preset-desc" class="preset-desc">60 FPS terkunci · smart ceiling 7 level · tanpa turun kecuali darurat</p>
+          <p id="preset-desc" class="preset-desc">Memuat preset...</p>
           <p id="preset-idle-hint" class="preset-idle-hint hidden">Select a game first to change its preset.</p>
         </section>
 
@@ -903,8 +912,8 @@
       </section>
     </main>
 
-    <nav class="hud-nav" aria-label="Main navigation">
-      <button class="nav-tab active" data-tab="tab-games">
+    <nav class="hud-nav" role="tablist" aria-label="Main navigation">
+      <button class="nav-tab active" role="tab" aria-selected="true" aria-controls="tab-games" data-tab="tab-games">
         <span class="nav-indicator">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="3" y="7" width="18" height="10" rx="4"/>
@@ -913,7 +922,7 @@
         </span>
         <span class="nav-label">GAMES</span>
       </button>
-      <button class="nav-tab" data-tab="tab-session">
+      <button class="nav-tab" role="tab" aria-selected="false" aria-controls="tab-session" data-tab="tab-session">
         <span class="nav-indicator">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M3 12h3.5l2.5-7 4.5 14 2.5-7H21"/>
@@ -921,7 +930,7 @@
         </span>
         <span class="nav-label">SESSION</span>
       </button>
-      <button class="nav-tab" data-tab="tab-policy">
+      <button class="nav-tab" role="tab" aria-selected="false" aria-controls="tab-policy" data-tab="tab-policy">
         <span class="nav-indicator">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M4 7h9M17 7h3M4 17h3M11 17h9"/>
@@ -931,7 +940,7 @@
         </span>
         <span class="nav-label">POLICY</span>
       </button>
-      <button class="nav-tab" data-tab="tab-system">
+      <button class="nav-tab" role="tab" aria-selected="false" aria-controls="tab-system" data-tab="tab-system">
         <span class="nav-indicator">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M12 3l7 3v6c0 4.5-3 7.6-7 9-4-1.4-7-4.5-7-9V6z"/>
