@@ -148,7 +148,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="7dp"
-                android:background="@drawable/bg_segment_track"
+                android:background="@null"
                 android:orientation="horizontal"
                 android:paddingTop="6dp"
                 android:paddingBottom="6dp">
@@ -320,13 +320,7 @@
                         android:textStyle="normal" />
                 </LinearLayout>
 
-                <!-- Cockpit Divider -->
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1dp"
-                    android:layout_marginTop="7dp"
-                    android:layout_marginBottom="7dp"
-                    android:background="#14FFFFFF" />
+                <!-- Cockpit Divider removed: clean Game Space layout (spacing only) -->
 
                 <!-- 2x2 Clean Telemetry Matrix -->
                 <LinearLayout
@@ -473,13 +467,7 @@
                 android:layout_height="wrap_content"
                 android:orientation="vertical">
 
-                <!-- Divider -->
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1dp"
-                    android:layout_marginTop="8dp"
-                    android:layout_marginBottom="7dp"
-                    android:background="#14FFFFFF" />
+                <!-- Divider removed: clean layout -->
 
                 <!-- QUICK TOOLS: 2x2 Ergonomic Gaming Grid -->
                 <TextView
@@ -684,13 +672,7 @@
                         android:textSize="9.5sp" />
                 </LinearLayout>
 
-                <!-- Divider -->
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1dp"
-                    android:layout_marginTop="8dp"
-                    android:layout_marginBottom="7dp"
-                    android:background="#14FFFFFF" />
+                <!-- Divider removed: clean layout -->
 
                 <!-- PERFORMANCE PRESET Section -->
                 <TextView
@@ -778,13 +760,7 @@
                         android:textStyle="bold" />
                 </LinearLayout>
 
-                <!-- Divider -->
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1dp"
-                    android:layout_marginTop="8dp"
-                    android:layout_marginBottom="7dp"
-                    android:background="#14FFFFFF" />
+                <!-- Divider removed: clean layout -->
 
                 <!-- FLOATING MONITOR Section -->
                 <LinearLayout

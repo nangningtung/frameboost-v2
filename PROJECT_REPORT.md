@@ -1922,3 +1922,17 @@ User (m01301): UI/UX seperti AZenith dari menu dan lainnya, tapi tampilan Games 
 - Screenshot \dump/23-ui-azenith/\: tab Session & Policy menampilkan grouped cards + kicker rail + segmented tonal; tab Games tetap seperti sebelumnya.
 - \smoke-test.ps1\: PASS.
 - Theme light/AMOLED masih fase lanjutan (belum diimplementasi).
+---
+
+## 29. Panel bersih — hapus strip/garis (2026-12-16)
+
+### 29.1 Permintaan
+User (m01505): panel native \& WebUI dibersihkan — jangan ada strip/garis, ikuti referensi Game Space.
+
+### 29.2 Perubahan
+- \overlay_layout.xml\: 4 View divider 1dp \#14FFFFFF\ dihapus; session strip background \g_segment_track\ → \@null\; semua ID/Japanese-binding tetap utuh. Lebar 248dp \& opacity 0.85 tidak diubah.
+- \style.css\: \.panel-head::before\ (rel aksen vertikal) dihapus; kartu Session/Policy/System jadi \gba(20,24,33,0.96)\ + blur(14px) + border putih 0.14 (nilai persis referensi \.hud-drawer\); \#tab-games\ tidak disentuh. Cache-bust \?v=0.1.7-clean1\.
+
+### 29.3 Verifikasi
+- Screenshot \dump/25-panel-clean/panel-clean-open.png\: panel tanpa garis divider/box strip, bersih \& transparan.
+- \smoke-test.ps1\: PASS.

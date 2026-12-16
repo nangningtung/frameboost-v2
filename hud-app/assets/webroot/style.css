@@ -3337,31 +3337,19 @@ button:disabled,
 #tab-policy .panel,
 #tab-system .panel:not(.attribution-card),
 #tab-system .harmony-card {
-  background: var(--surface-high);
-  border: 1px solid var(--line);
+  background: rgba(20, 24, 33, 0.96);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-card);
   padding: 16px;
 }
+/* strip/garis dihapus: header kartu bersih tanpa rel aksen vertikal */
 #tab-session .panel-head,
 #tab-policy .panel-head,
 #tab-system .panel-head {
-  position: relative;
-  padding-left: 12px;
-  margin-bottom: 14px;
-}
-#tab-session .panel-head::before,
-#tab-policy .panel-head::before,
-#tab-system .panel-head::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 2px;
-  bottom: 2px;
-  width: 3px;
-  border-radius: var(--radius-pill);
-  background: var(--accent);
-  opacity: 0.85;
+  margin-bottom: 12px;
 }
 #tab-session .panel-title,
 #tab-policy .panel-title,
