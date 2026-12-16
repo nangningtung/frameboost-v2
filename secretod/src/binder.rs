@@ -69,7 +69,7 @@ const RTLD_NOW: i32 = 2;
 /// RootTaskInfo writes the top component near the start of the parcel. Cap the
 /// raw read so the scanner never walks into binder object offsets/protected
 /// data. 1024 bytes is enough for a package/component plus the fixed header.
-const MAX_SCAN_BYTES: usize = 1024;
+const MAX_SCAN_BYTES: usize = 960;
 const SCAN_WORDS: usize = MAX_SCAN_BYTES / 4;
 
 fn ndk() -> Option<&'static Ndk> {
@@ -423,11 +423,6 @@ fn parcel_prefix(n: &Ndk, parcel: P) -> Option<Vec<u8>> {
             break;
         }
         out.extend_from_slice(&v.to_le_bytes());
-        // Stop as soon as the string we need is complete; do not touch the
-        // following binder object/offset words at all.
-        if first_package(&out).is_some() {
-            break;
-        }
     }
     (!out.is_empty()).then_some(out)
 }
@@ -450,7 +445,10 @@ fn first_package(blob: &[u8]) -> Option<String> {
         }
         let text: String = blob[start..j].iter().step_by(2).map(|&c| c as char).collect();
         let pkg = text.split('/').next().unwrap_or_default();
-        if is_package(pkg) && !is_intent_marker(pkg) {
+        // A string cut off at the end of the scanned prefix is not trustworthy
+        // (e.g. "com.mobile.legends" truncated to "com.mo"). Only accept a
+        // string that reached a terminator inside the buffer.
+        if j + 1 < blob.len() && is_package(pkg) && !is_intent_marker(pkg) {
             return Some(pkg.to_string());
         }
         i = j.max(i + 1);

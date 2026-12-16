@@ -4114,3 +4114,57 @@ body {
 .inline-launch { display: inline-flex; align-items: center; gap: 6px; }
 .btn-sm { min-height: 36px; padding: 6px 10px; font-size: 12px; line-height: 1.2; }
 .harmony-conflict { border-left: 3px solid var(--warn); padding-left: 8px; }
+
+/* Preset truth-line and toast notice (moved from index.html inline) */
+    /* Preset truth-line: FPS target, smart ceiling and per-preset description */
+    .preset-meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      margin: 8px 0 0;
+    }
+    .preset-fps-badge,
+    .preset-smart-ceiling {
+      color: var(--accent);
+      border-color: var(--accent-line);
+      background: var(--accent-soft);
+    }
+    .preset-smart-ceiling {
+      text-transform: none;
+      letter-spacing: 0.02em;
+    }
+    .preset-desc {
+      margin: 6px 0 0;
+      font-size: 12px;
+      line-height: 1.45;
+      color: var(--text-mid);
+    }
+    .toast.toast-notice {
+      pointer-events: auto;
+      white-space: normal;
+      text-align: left;
+      border-radius: 18px;
+      padding: 12px 14px;
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+    }
+    .toast-notice-text {
+      flex: 1;
+      font-size: 12.5px;
+      line-height: 1.45;
+    }
+    .toast-notice-close {
+      flex: none;
+      width: 40px;
+      height: 40px;
+      margin: -6px -6px -6px 0;
+      line-height: 1;
+      font-size: 14px;
+      border-radius: 9999px;
+      border: 1px solid var(--line-strong);
+      background: none;
+      color: var(--text-mid);
+      cursor: pointer;
+    }
