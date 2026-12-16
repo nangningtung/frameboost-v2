@@ -112,9 +112,9 @@ pub fn mode_for(pkg: &str) -> Option<String> {
 /// starts, never on the tick loop.
 pub fn apply_for(pkg: &str) {
     // An explicit per-game entry always wins, including "native" (which turns
-    // the preset default off). Without an entry the preset decides: ECO renders
-    // at 720p and BALANCED at 900p to cut GPU load; PERFORMANCE and ESPORTS
-    // stay native.
+    // the preset default off). Without an entry the preset decides: ECO and
+    // BALANCED render at 720p to cut GPU load; PERFORMANCE and ESPORTS stay
+    // native.
     let map = load_map();
     let mode = match map.scales.get(pkg).map(|m| m.to_ascii_lowercase()) {
         Some(m) if MODES.contains(&m.as_str()) => {
@@ -124,8 +124,7 @@ pub fn apply_for(pkg: &str) {
             m
         }
         _ => match crate::profile::GameProfile::for_package(pkg).preset.as_str() {
-            "BATTERY" => "720p".to_string(),
-            "BALANCED" => "900p".to_string(),
+            "BATTERY" | "BALANCED" => "720p".to_string(),
             _ => return,
         },
     };

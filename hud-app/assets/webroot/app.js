@@ -1614,7 +1614,7 @@
   // Kebenaran tiap preset: hanya teks yang memang dijalankan oleh policy.
   const PRESET_DESC = {
     BATTERY: "30 FPS hemat daya · GPU 260–385 MHz · render 720p",
-    BALANCED: "60 FPS seimbang · GPU 455–764 MHz · render 900p",
+    BALANCED: "60 FPS seimbang · GPU 455–764 MHz · render 720p",
     PERFORMANCE: "CPU maksimal · turun otomatis saat 82°C",
     ESPORTS: "60 FPS terkunci · smart ceiling 7 level · tanpa turun kecuali darurat"
   };
