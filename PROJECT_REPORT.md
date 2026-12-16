@@ -1906,3 +1906,19 @@ letter-spacing.
 - Screenshot panel di MLBB (dump/22-sidepanel-calm/sidepanel-calm.png):
   header GAME SPACE, teks putih/abu, satu accent biru lembut, tanpa neon.
 - \smoke-test.ps1\: PASS.
+---
+
+## 28. UI/UX ala AZenith — menu & tab non-Games (2026-12-16)
+
+### 28.1 Permintaan & desain
+User (m01301): UI/UX seperti AZenith dari menu dan lainnya, tapi tampilan Games dipertahankan. Desain lengkap di \docs/UIUX-AZENITH.md\ berbasis audit source manager AZenith (bottom-nav + pager, pill ekspresif, Material 3 Expressive, tonal surfaces, grouped cards) dan audit WebUI (ID/JS Games yang sensitif).
+
+### 28.2 Perubahan (CSS scoped, presentasi saja)
+- \style.css\: blok AZenith — token tonal baru (nama lama tetap alias), nav pill mengambang + indikator aktif accent-container + pressable, \#tab-session/#tab-policy/#tab-system .panel\ jadi M3 card (radius 28px, shadow) dengan kicker accent rail, baris pengaturan tonal, segmented tonal, badge glass, tab motion spring; reduced-motion dihormati.
+- \index.html\: cache-bust \?v=0.1.7-azenith1\; kedua file disinkron ke \hud-app/assets/webroot/\.
+- Games (\#tab-games\) sengaja tidak disentuh: carousel/grid/artwork/detail, ID/data-*/JS/native bridge, gradient artwork, dan touch handler \#carousel-stage\ tetap persis.
+
+### 28.3 Verifikasi
+- Screenshot \dump/23-ui-azenith/\: tab Session & Policy menampilkan grouped cards + kicker rail + segmented tonal; tab Games tetap seperti sebelumnya.
+- \smoke-test.ps1\: PASS.
+- Theme light/AMOLED masih fase lanjutan (belum diimplementasi).

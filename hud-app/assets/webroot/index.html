@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
   <title>Secreto Space</title>
-  <link rel="stylesheet" href="style.css?v=0.1.7-ui28">
+  <link rel="stylesheet" href="style.css?v=0.1.7-azenith1">
 </head>
 <body>
   <div class="app-container">
@@ -15,7 +15,7 @@
     <div id="preview-banner" class="preview-banner hidden" role="status">PREVIEW DATA - NOT LIVE TELEMETRY</div>
     <div id="operation-status" class="operation-status hidden" role="status" aria-live="polite">
       <span class="operation-spinner" aria-hidden="true"></span>
-      <div class="operation-copy"><strong>Working</strong><span>Preparing test…</span></div>
+      <div class="operation-copy"><strong>Working</strong><span>Preparing testâ€¦</span></div>
       <span class="operation-time">0s</span>
       <div class="operation-progress" aria-hidden="true"><i></i></div>
     </div>
@@ -51,7 +51,7 @@
                     <circle class="radial-fill radial-cpu" id="radial-cpu-fill" cx="50" cy="50" r="42"></circle>
                   </svg>
                   <div class="radial-gauge-center">
-                    <span class="radial-val" id="hero-temp">--°</span>
+                    <span class="radial-val" id="hero-temp">--Â°</span>
                     <span class="radial-unit">CPU</span>
                   </div>
                 </div>
@@ -202,8 +202,8 @@
           <div class="load-foot" id="gpu-min-text">Min: 260 MHz</div>
 
           <div class="temp-chips">
-            <div class="chip"><span class="chip-key">LITTLE</span><strong id="temp-little">--°</strong></div>
-            <div class="chip"><span class="chip-key">GPU</span><strong id="temp-gpu">--°</strong></div>
+            <div class="chip"><span class="chip-key">LITTLE</span><strong id="temp-little">--Â°</strong></div>
+            <div class="chip"><span class="chip-key">GPU</span><strong id="temp-gpu">--Â°</strong></div>
           </div>
         </section>
 
@@ -228,7 +228,7 @@
             </div>
             <div class="battery-col">
               <span class="battery-meta-label">TEMP</span>
-              <span class="battery-meta-val" id="batt-temp">--°C</span>
+              <span class="battery-meta-val" id="batt-temp">--Â°C</span>
             </div>
             <div class="battery-col">
               <span class="battery-meta-label">POWER</span>
@@ -274,7 +274,7 @@
             <div class="modal-handle"></div>
             <div class="drawer-head">
               <span class="drawer-title">Add game</span>
-              <button id="btn-cancel-add-game" class="btn-icon-only" aria-label="Close">✕</button>
+              <button id="btn-cancel-add-game" class="btn-icon-only" aria-label="Close">âœ•</button>
             </div>
             <select id="installed-apps-select" class="hud-select" aria-label="Select installed app">
               <option value="">Select installed app</option>
@@ -523,7 +523,7 @@
           <div class="net-header-row">
             <div>
               <span class="meta-label">Target / iface</span>
-              <div class="meta-val"><span id="net-target-display">1.1.1.1</span> · <span id="net-iface">wlan0</span> · <span id="net-cc-text" class="meta-cc">--</span></div>
+              <div class="meta-val"><span id="net-target-display">1.1.1.1</span> Â· <span id="net-iface">wlan0</span> Â· <span id="net-cc-text" class="meta-cc">--</span></div>
             </div>
             <div class="align-right">
               <span class="meta-label">Status</span>
@@ -670,21 +670,21 @@
           <div class="setting-row">
             <div>
               <div class="setting-title">Warning stage</div>
-              <div class="setting-desc">Drops GPU clock to 385 MHz when the SoC hits 87°C</div>
+              <div class="setting-desc">Drops GPU clock to 385 MHz when the SoC hits 87Â°C</div>
             </div>
-            <span class="badge active">87°C</span>
+            <span class="badge active">87Â°C</span>
           </div>
           <div class="setting-row">
             <div>
               <div class="setting-title">Critical stage</div>
-              <div class="setting-desc">Full stock rollback when the SoC hits 92°C</div>
+              <div class="setting-desc">Full stock rollback when the SoC hits 92Â°C</div>
             </div>
-            <span class="badge danger">92°C</span>
+            <span class="badge danger">92Â°C</span>
           </div>
           <div class="setting-row">
             <div>
               <div class="setting-title">Hysteresis</div>
-              <div class="setting-desc">Boost re-engages at 82°C, full restore exits at 80°C</div>
+              <div class="setting-desc">Boost re-engages at 82Â°C, full restore exits at 80Â°C</div>
             </div>
             <span class="badge">ACTIVE</span>
           </div>
