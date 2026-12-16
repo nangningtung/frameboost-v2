@@ -155,16 +155,36 @@ if [ "$(getprop sys.boot_completed)" = "1" ]; then
 fi
 
 # 5. Remove only the powercfg wrapper we installed. If the original script was
-#    backed up, restore it first; never delete a foreign /data/powercfg.sh.
+#    backed up, restore the newest backup first; never delete a foreign
+#    /data/powercfg.sh. Backups are /data/powercfg.secreto.bak (legacy) or
+#    /data/powercfg.secreto.bak.<epoch>; highest suffix wins.
 POWERCFG=/data/powercfg.sh
-POWERCFG_BAK=/data/powercfg.secreto.bak
-if [ -f "$POWERCFG_BAK" ]; then
+POWERCFG_BAK=""
+BEST_SCORE=-1
+for f in /data/powercfg.secreto.bak /data/powercfg.secreto.bak.*; do
+    [ -f "$f" ] || continue
+    suffix=${f##*/powercfg.secreto.bak}
+    case "$suffix" in
+        "") score=0 ;;
+        .*)
+            num=${suffix#.}
+            case "$num" in ''|*[!0-9]*) continue ;; esac
+            score=$num
+            ;;
+        *) continue ;;
+    esac
+    if [ "$score" -ge "$BEST_SCORE" ]; then
+        BEST_SCORE=$score
+        POWERCFG_BAK=$f
+    fi
+done
+if [ -n "$POWERCFG_BAK" ]; then
     cp -f "$POWERCFG_BAK" "$POWERCFG" 2>/dev/null || true
     chmod 755 "$POWERCFG" 2>/dev/null || true
-    rm -f "$POWERCFG_BAK"
 elif [ -f "$POWERCFG" ] && grep -q 'Secreto Space' "$POWERCFG" 2>/dev/null; then
     rm -f "$POWERCFG"
 fi
+rm -f /data/powercfg.secreto.bak /data/powercfg.secreto.bak.*
 rm -f "$DATA/cur_powermode.txt"
 rm -f /data/local/tmp/secreto.sock
 rm -f /data/local/tmp/secreto-snapshot.json

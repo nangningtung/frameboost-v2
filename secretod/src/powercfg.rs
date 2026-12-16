@@ -10,7 +10,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::profile::GLOBAL_PRESET_PATH;
 use crate::sysfs::log_line;
@@ -22,7 +22,68 @@ const ENTRY_PATH: &str = "/data/powercfg.sh";
 /// install their own copy. A previous build overwrote it on every daemon start,
 /// deleting the other module's handler, so a foreign script is backed up here
 /// and chained instead of replaced.
-const ENTRY_BACKUP: &str = "/data/powercfg.secreto.bak";
+const ENTRY_BACKUP_PREFIX: &str = "/data/powercfg.secreto.bak";
+
+/// Suffix order of a Secreto backup file name: legacy `.bak` is 0, timestamped
+/// `.bak.<epoch>` is the parsed epoch. Anything else is not our backup.
+fn backup_suffix(file_name: &str) -> Option<u64> {
+    let rest = file_name.strip_prefix("powercfg.secreto.bak")?;
+    if rest.is_empty() {
+        return Some(0);
+    }
+    let digits = rest.strip_prefix('.')?;
+    if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<u64>().ok()
+}
+
+/// Newest Secreto backup path: highest timestamp suffix, or the legacy `.bak`
+/// when no timestamped backup exists.
+fn latest_backup() -> Option<String> {
+    let dir = Path::new(ENTRY_BACKUP_PREFIX).parent()?;
+    let entries = fs::read_dir(dir).ok()?;
+    let mut best: Option<(u64, String)> = None;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let Some(score) = backup_suffix(&name) else {
+            continue;
+        };
+        if !entry.path().is_file() {
+            continue;
+        }
+        let replace = match best.as_ref() {
+            Some((best_score, _)) => score > *best_score,
+            None => true,
+        };
+        if replace {
+            best = Some((score, entry.path().to_string_lossy().into_owned()));
+        }
+    }
+    best.map(|(_, path)| path)
+}
+
+/// Write a new backup with a timestamp suffix, never overwriting an existing
+/// backup. Returns the path written.
+fn write_unique_backup(content: &str) -> Option<String> {
+    let mut stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    loop {
+        let path = format!("{}.{}", ENTRY_BACKUP_PREFIX, stamp);
+        if Path::new(&path).exists() {
+            stamp = stamp.saturating_add(1);
+            continue;
+        }
+        if fs::write(&path, content).is_err() {
+            return None;
+        }
+        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o755));
+        return Some(path);
+    }
+}
 
 /// Cached screen state for the standby hint; one `dumpsys display` spawn per
 /// 5 s instead of per tick.
@@ -43,27 +104,28 @@ pub fn setup() {
     let ours = existing.contains("Secreto Space powercfg entry");
     let mut script = String::from("#!/system/bin/sh\n");
     script.push_str(body);
-    if !existing.trim().is_empty() && !ours {
-        // Preserve the previous owner of the path exactly once, then chain it
-        // with quoting so its modes keep working alongside ours.
-        if !Path::new(ENTRY_BACKUP).exists() {
-            if fs::write(ENTRY_BACKUP, &existing).is_ok() {
-                let _ = fs::set_permissions(ENTRY_BACKUP, fs::Permissions::from_mode(0o755));
-            } else {
+    let chain_backup: Option<String> = if !existing.trim().is_empty() && !ours {
+        // Preserve the previous owner of the path in a fresh timestamped
+        // backup (never overwriting older ones), then chain that latest
+        // backup with quoting so its modes keep working alongside ours.
+        match write_unique_backup(&existing) {
+            Some(path) => Some(path),
+            None => {
                 log_line("powercfg: could not back up existing /data/powercfg.sh; leaving it untouched");
                 return;
             }
         }
+    } else {
+        latest_backup()
+    };
+    if let Some(bak) = chain_backup {
         script.push_str(&format!(
             "\n# Chained script that owned this path before Secreto Space.\n[ -x '{0}' ] && '{0}' \"$@\"\n",
-            ENTRY_BACKUP
+            bak
         ));
-        log_line("powercfg: existing /data/powercfg.sh preserved and chained");
-    } else if Path::new(ENTRY_BACKUP).exists() {
-        script.push_str(&format!(
-            "\n# Chained script that owned this path before Secreto Space.\n[ -x '{0}' ] && '{0}' \"$@\"\n",
-            ENTRY_BACKUP
-        ));
+        if !existing.trim().is_empty() && !ours {
+            log_line("powercfg: existing /data/powercfg.sh preserved and chained");
+        }
     }
 
     if fs::write(ENTRY_PATH, script).is_ok() {

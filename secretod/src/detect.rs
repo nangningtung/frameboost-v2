@@ -72,9 +72,10 @@ pub struct GameDetector {
     /// Prevents 4x/sec dumpsys/cmd-game/pidof forays while any non-game app
     /// (browser, WA, IG, ...) stays foreground. TTL 60 s.
     neg_cache: HashMap<String, Instant>,
-    /// Throttle the cheap engine re-probe for negative-cached packages so a
-    /// long-lived non-game foreground does not fork `ps` every 250 ms tick.
-    neg_probe_at: Option<Instant>,
+    /// Per-package throttle for the cheap engine re-probe of negative-cached
+    /// packages so a long-lived non-game foreground does not fork `ps` every
+    /// 250 ms tick, while each package still probes independently.
+    neg_probe: HashMap<String, Instant>,
 }
 
 static FG_CACHE: std::sync::Mutex<Option<(std::time::Instant, String)>> =
@@ -104,7 +105,7 @@ impl GameDetector {
             auto_games: auto,
             disabled_games: disabled,
             neg_cache: HashMap::new(),
-            neg_probe_at: None,
+            neg_probe: HashMap::new(),
         }
     }
 
@@ -196,6 +197,7 @@ impl GameDetector {
         self.auto_games.insert(pkg.to_string());
         self.save_auto();
         self.neg_cache.remove(pkg);
+        self.neg_probe.remove(pkg);
     }
 
     /// Extract package name dari line dumpsys format (mCurrentFocus, topResumedActivity, mFocusedApp)
@@ -420,11 +422,12 @@ impl GameDetector {
             if at.elapsed() < Duration::from_secs(60) {
                 let now = Instant::now();
                 let due = self
-                    .neg_probe_at
-                    .map(|t| now.duration_since(t) >= Duration::from_secs(5))
+                    .neg_probe
+                    .get(pkg)
+                    .map(|t| now.duration_since(*t) >= Duration::from_secs(5))
                     .unwrap_or(true);
                 if due {
-                    self.neg_probe_at = Some(now);
+                    self.neg_probe.insert(pkg.to_string(), now);
                     self.try_promote_negative_cache(pkg);
                     return Some(self.auto_games.contains(pkg));
                 }

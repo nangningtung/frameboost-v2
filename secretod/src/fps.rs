@@ -602,13 +602,13 @@ fn measure_fps_gfxinfo(pkg: &str) -> FpsReport {
         return pending_report(pkg);
     }
 
+    let cap = 1000.0 / vsync_ms().max(1.0) * 1.2;
     let fps_val = if window_s >= MIN_WINDOW_S {
-        let cap = 1000.0 / vsync_ms().max(1.0) * 1.2;
         ((d_frames as f64 / window_s).min(cap) * 10.0).round() / 10.0
     } else {
         // First poll after a reset: the counter covers every frame since the
         // last reset, so the cumulative average is the only rate available.
-        (cumulative_fps * 10.0).round() / 10.0
+        (cumulative_fps.min(cap) * 10.0).round() / 10.0
     };
     let frame_time_ms = if fps_val > 0.0 {
         ((1000.0 / fps_val) * 10.0).round() / 10.0
