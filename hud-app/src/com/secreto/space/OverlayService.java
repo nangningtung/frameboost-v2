@@ -324,6 +324,11 @@ public class OverlayService extends Service {
         // taps on the visible handle must reach the bubble, while swipes
         // elsewhere along the bezel reach the strip.
         setupEdgeStrip(layoutType);
+        // The HUD must never be visible outside a selected game. A freshly
+        // started service has not confirmed a game yet, so keep the root
+        // INVISIBLE while it is measured (so bubbleWidth() is valid), then
+        // drop it to GONE once the first layout pass has completed.
+        overlayRoot.setVisibility(View.INVISIBLE);
         windowManager.addView(overlayRoot, params);
 
         applyBubbleMode();
@@ -359,6 +364,10 @@ public class OverlayService extends Service {
             params.x = dockedX(bubbleWidth());
             clampY();
             updateLayout();
+            if (state == OverlayState.HIDDEN) {
+                overlayRoot.setVisibility(View.GONE);
+                updateEdgeStrip();
+            }
         });
 
         setupBubbleTouch();
@@ -1605,6 +1614,7 @@ public class OverlayService extends Service {
                 resetPanel();
                 enterState(OverlayState.HIDDEN);
                 overlayRoot.setVisibility(View.GONE);
+                updateEdgeStrip();
             }
             return;
         }
@@ -1685,6 +1695,11 @@ public class OverlayService extends Service {
                                         + ", selected=" + selectedGame + ")");
                         resetPanel();
                         enterState(OverlayState.HIDDEN);
+                    }
+                    // Enforce GONE even when the state was already HIDDEN:
+                    // a restarted service must not leave a stale handle on
+                    // top of the launcher or another app.
+                    if (overlayRoot.getVisibility() != View.GONE) {
                         overlayRoot.setVisibility(View.GONE);
                         updateEdgeStrip();
                     }
