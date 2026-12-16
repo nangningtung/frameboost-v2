@@ -164,8 +164,17 @@ public class OverlayService extends Service {
     // same source the session engine uses, so the panel can never disagree
     // with the daemon. Preset and session keep their own debounce there.
     private volatile String daemonFgPkg = "";
+    private volatile long daemonFgAt = 0;
     private volatile java.util.HashSet<String> gamePkgSet = new java.util.HashSet<>();
     private volatile long gameSetFetchedAt = 0;
+
+    // Visibility is sticky and debounced in BOTH directions. A stale one-tick
+    // foreground reading must never resurrect the panel over the launcher, and
+    // a 1-tick Activity gap inside a game must never hide it mid-match.
+    private static final int AWAY_TICKS = 3;   // ~600 ms before hiding
+    private static final int GAME_TICKS = 2;   // ~400 ms before showing again
+    private int awayConfirm = 0;
+    private int gameConfirm = 0;
     private String lastMFps = "";
     private String lastMFpsStatus = "";
     private String lastMGpu = "";
@@ -368,6 +377,7 @@ public class OverlayService extends Service {
                         String res = IpcClient.sendCommand("fg");
                         if (res != null) {
                             String pkg = new org.json.JSONObject(res).optString("pkg", "");
+                            daemonFgAt = android.os.SystemClock.elapsedRealtime();
                             if (!pkg.equals(daemonFgPkg)) {
                                 daemonFgPkg = pkg;
                                 android.util.Log.d("SecretoOverlay", "daemon fg: " + pkg);
@@ -547,6 +557,10 @@ public class OverlayService extends Service {
     }
 
     private void placeBubble() {
+        // A queued post from closePanel()/drag-snap must not resurrect a HUD
+        // that was hidden because the game closed. HIDDEN is the authoritative
+        // "stay gone" state until a fresh in-game tick re-enters DOCKED.
+        if (state == OverlayState.HIDDEN) return;
         enterState(OverlayState.DOCKED);
         if (bubbleY >= 0) params.y = bubbleY;
         clampY();
@@ -651,7 +665,9 @@ public class OverlayService extends Service {
         snapAnimator.addListener(new android.animation.AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(android.animation.Animator animation) {
-                enterState(OverlayState.DOCKED);
+                // A late snap end must not resurrect a panel we just hid when
+                // the game closed; that was a 1-frame HIDDEN -> DOCKED flash.
+                if (state != OverlayState.HIDDEN) enterState(OverlayState.DOCKED);
                 savePosition();
             }
         });
@@ -1412,22 +1428,46 @@ public class OverlayService extends Service {
         }
 
         if (autoHide) {
-            // Daemon fg is the authority: it decides visibility without
-            // waiting for the snapshot chain. Fallback to the snapshot
-            // when the daemon has not answered yet.
+            // The daemon keeps the session alive while the console is in the
+            // foreground on purpose ("console counts as part of the session"),
+            // so its is_game/session flag alone is NOT a safe hide signal: when
+            // a game process dies the snapshot can still say is_game=true for
+            // a few seconds. Trust the fresh Binder foreground instead:
+            //   - fg known & not a game  -> away (hide)
+            //   - fg known & a game      -> in game
+            //   - fg stale/unknown       -> fall back to the snapshot, but with
+            //     the debounce below so one stale tick cannot flash the panel.
+            boolean fgFresh = !daemonFgPkg.isEmpty()
+                    && (android.os.SystemClock.elapsedRealtime() - daemonFgAt) < 2000L;
             boolean away;
-            if (!daemonFgPkg.isEmpty()) {
+            if (fgFresh) {
                 away = !gamePkgSet.contains(daemonFgPkg);
             } else {
                 away = !data.isGame;
             }
+
             if (away) {
-                if (state != OverlayState.HIDDEN) {
-                    android.util.Log.d("SecretoOverlay", "instant hide (fg=" + daemonFgPkg + ")");
+                awayConfirm++;
+                gameConfirm = 0;
+                // A fresh Binder answer is authoritative: hide on the first
+                // confirmed away tick. Only the stale-snapshot fallback is
+                // debounced, so a single late reading cannot flash the HUD.
+                if (fgFresh || awayConfirm >= AWAY_TICKS) {
+                    if (state != OverlayState.HIDDEN) {
+                        android.util.Log.d("SecretoOverlay",
+                                "instant hide (fg=" + daemonFgPkg + ", fresh=" + fgFresh + ")");
+                        resetPanel();
+                        enterState(OverlayState.HIDDEN);
+                        overlayRoot.setVisibility(View.GONE);
+                    }
                 }
-                resetPanel();
-                enterState(OverlayState.HIDDEN);
-                overlayRoot.setVisibility(View.GONE);
+                return;
+            }
+            awayConfirm = 0;
+            gameConfirm++;
+            // Do not re-show until the game has been confirmed for a few ticks.
+            // This kills the HIDDEN -> DOCKED flicker seen right after exit.
+            if (state == OverlayState.HIDDEN && gameConfirm < GAME_TICKS) {
                 return;
             }
         }

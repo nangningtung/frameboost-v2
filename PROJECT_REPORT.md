@@ -1845,3 +1845,39 @@ sesi, dan restore tetap berjalan. Bukti: dump/20-harmony-game-session/
 
 Catatan operasional: journal drift sempat penuh (500 baris) karena tick saat
 sesi pertama; sudah dikosongkan setelah uji. Tidak ada perubahan kode.
+---
+
+## 26. Sidepanel Game Space + perbaikan ketinggalan saat keluar game (2026-12-16)
+
+### 26.1 Masalah & akar
+
+Sidepanel/bubble sering ketinggalan (tetap tampil / berkedip
+HIDDEN -> DOCKED <300 ms) setelah keluar game. Dua penyebab:
+
+1. daemonFgPkg berasal dari IPC \g\, tapi fallback ke \data.isGame\
+   saat fg kosong; snapshot bisa basi beberapa detik karena daemon sengaja
+   menahan sesi selagi console \com.secreto.space\ di depan.
+2. Animator \snap\ / \placeBubble\ yang masih antre menaikkan state
+   \HIDDEN -> DOCKED\ setelah panel sudah disembunyikan.
+
+### 26.2 Perubahan
+
+- \hud-app/src/com/secreto/space/OverlayService.java\:
+  field \daemonFgAt\, \AWAY_TICKS=3\, \GAME_TICKS=2\, \wayConfirm\,
+  \gameConfirm\; \pplyHudData\ memakai fg Binder segar (<2 s) sebagai
+  otoritas hide dan mende-bounce fallback; \placeBubble\ + \snap
+  onAnimationEnd\ tidak lagi masuk DOCKED saat state HIDDEN.
+- Drawable \g_panel.xml\ (radius 22dp, kaca translusen + rim),
+  \g_hero_card.xml\, \g_segment_*.xml\, \g_icon_button.xml\ (tile
+  rounded 12–16dp).
+- \overlay_layout.xml\: header \GAME SPACE\, accent rail 3dp, padding
+  disesuaikan.
+
+### 26.3 Verifikasi
+
+- Uji 3x game -> HOME: tidak ada lagi \HIDDEN -> DOCKED\ setelah hide;
+  state tetap HIDDEN hingga game dibuka lagi.
+- Screenshot panel terbuka di MLBB: header GAME SPACE, cockpit 58.8 FPS /
+  17.0 ms, quick tools rounded.
+- \smoke-test.ps1\: PASS (setelah game ditutup).
+- Bukti: \dump/21-sidepanel-gamespace/\.

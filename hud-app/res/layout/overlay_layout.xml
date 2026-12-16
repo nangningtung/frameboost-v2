@@ -73,10 +73,21 @@
         android:id="@+id/view_sidepanel"
         android:layout_width="306dp"
         android:layout_height="wrap_content"
+        android:paddingTop="14dp"
+        android:paddingBottom="11dp"
+        android:paddingStart="11dp"
+        android:paddingEnd="11dp"
         android:background="@drawable/bg_panel"
         android:orientation="vertical"
-        android:padding="11dp"
         android:visibility="gone">
+
+        <!-- Game Space accent rail along the top edge -->
+        <View
+            android:layout_width="48dp"
+            android:layout_height="3dp"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginBottom="8dp"
+            android:background="@drawable/bg_monitor_rail" />
 
         <!-- 1. FIXED TOP SECTION (DIEM SAAT SCROLL) -->
         <LinearLayout
@@ -109,10 +120,10 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:fontFamily="monospace"
+                        android:fontFamily="sans-serif-medium"
                         android:includeFontPadding="false"
-                        android:letterSpacing="0.04"
-                        android:text="SECRETO"
+                        android:letterSpacing="0.08"
+                        android:text="GAME SPACE"
                         android:textColor="#F1F5F9"
                         android:textSize="13sp"
                         android:textStyle="bold" />
