@@ -17,6 +17,11 @@ use crate::sysfs::log_line;
 const REQUEST_PATH: &str = "/data/adb/secreto_space/powercfg.request";
 pub const STATE_PATH: &str = "/data/adb/modules/secreto_space/cur_powermode.txt";
 const ENTRY_PATH: &str = "/data/powercfg.sh";
+/// `/data/powercfg.sh` is a shared convention: uperf, fas-rs and Scene all
+/// install their own copy. A previous build overwrote it on every daemon start,
+/// deleting the other module's handler, so a foreign script is backed up here
+/// and chained instead of replaced.
+const ENTRY_BACKUP: &str = "/data/powercfg.secreto.bak";
 
 /// Cached screen state for the standby hint; one `dumpsys display` spawn per
 /// 5 s instead of per tick.
@@ -24,12 +29,32 @@ static SCREEN_CACHE: Mutex<Option<(bool, Instant)>> = Mutex::new(None);
 
 pub fn setup() {
     // Entry script: any ecosystem UI calls `sh /data/powercfg.sh <mode>`.
-    let script = "#!/system/bin/sh\n\
-                  # Secreto Space powercfg entry (Scene/uperf contract).\n\
-                  MODE=\"$1\"\n\
-                  [ -z \"$MODE\" ] && MODE=status\n\
-                  mkdir -p /data/adb/secreto_space 2>/dev/null\n\
-                  printf '%s\\n' \"$MODE\" > /data/adb/secreto_space/powercfg.request\n";
+    // The request file is staged in a temp file and moved into place, so the
+    // daemon can never read a half-written mode.
+    let body = "# Secreto Space powercfg entry (Scene/uperf contract).\n\
+                MODE=\"$1\"\n\
+                [ -z \"$MODE\" ] && MODE=status\n\
+                mkdir -p /data/adb/secreto_space 2>/dev/null\n\
+                TMP=/data/adb/secreto_space/powercfg.request.tmp\n\
+                printf '%s\\n' \"$MODE\" > \"$TMP\" && mv -f \"$TMP\" /data/adb/secreto_space/powercfg.request\n";
+
+    let existing = fs::read_to_string(ENTRY_PATH).unwrap_or_default();
+    let ours = existing.contains("Secreto Space powercfg entry");
+    let mut script = String::from("#!/system/bin/sh\n");
+    script.push_str(body);
+    if !existing.trim().is_empty() && !ours {
+        // Preserve the previous owner of the path and chain it, so its modes
+        // keep working alongside ours.
+        if fs::write(ENTRY_BACKUP, &existing).is_ok() {
+            let _ = fs::set_permissions(ENTRY_BACKUP, fs::Permissions::from_mode(0o755));
+        }
+        script.push_str(&format!(
+            "\n# Chained script that owned this path before Secreto Space.\n[ -x {0} ] && {0} \"$@\"\n",
+            ENTRY_BACKUP
+        ));
+        log_line("powercfg: existing /data/powercfg.sh preserved and chained");
+    }
+
     if fs::write(ENTRY_PATH, script).is_ok() {
         let _ = fs::set_permissions(ENTRY_PATH, fs::Permissions::from_mode(0o755));
         log_line("powercfg: entry script installed at /data/powercfg.sh");
@@ -78,7 +103,13 @@ pub fn set_global(mode: &str) -> String {
 /// script. Returns the resulting preset name (or "auto") when a request was
 /// consumed.
 pub fn consume() -> Option<String> {
-    let req = fs::read_to_string(REQUEST_PATH).ok()?;
+    // The writer moves a temp file into place, so a successful read is always
+    // a complete mode. If the read fails but the file exists, leave it for the
+    // next tick instead of deleting a request we never saw.
+    let req = match fs::read_to_string(REQUEST_PATH) {
+        Ok(s) => s,
+        Err(_) => return None,
+    };
     let _ = fs::remove_file(REQUEST_PATH);
     let mode = req.trim().to_string();
     if mode == "status" || mode.is_empty() {

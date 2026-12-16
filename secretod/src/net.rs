@@ -57,15 +57,22 @@ pub struct BufferbloatResult {
 
 impl NetCapability {
     pub fn probe() -> Self {
-        // Find default interface from ip route
-        let wlan_route = run_cmd("ip", &["route", "show", "table", "wlan0"]);
-        let mut iface = "wlan0".to_string();
-        let mut gw = "192.168.1.1".to_string();
-
-        for line in wlan_route.lines() {
-            if line.contains("default via") {
+        // Find the default route's interface and gateway. The old code only
+        // read `ip route show table wlan0`, so on mobile data (rmnet) or any
+        // other table it silently fell back to wlan0 / 192.168.1.1 and
+        // reported the wrong gateway as 100% loss.
+        let mut iface = String::new();
+        let mut gw = String::new();
+        for args in [
+            &["route", "show", "default"][..],
+            &["route", "show"][..],
+        ] {
+            let route = run_cmd("ip", args);
+            for line in route.lines() {
+                if !line.split_whitespace().any(|w| w == "default") {
+                    continue;
+                }
                 let parts: Vec<&str> = line.split_whitespace().collect();
-                // gateway = token after "via", interface = token after "dev"
                 if let Some(via) = parts.iter().position(|w| *w == "via") {
                     if via + 1 < parts.len() {
                         gw = parts[via + 1].to_string();
@@ -76,7 +83,20 @@ impl NetCapability {
                         iface = parts[dev + 1].to_string();
                     }
                 }
+                // Prefer the line that names the outgoing device.
+                if !iface.is_empty() {
+                    break;
+                }
             }
+            if !iface.is_empty() {
+                break;
+            }
+        }
+        if iface.is_empty() {
+            iface = "wlan0".to_string();
+        }
+        if gw.is_empty() {
+            gw = "192.168.1.1".to_string();
         }
 
         let cc = read_file("/proc/sys/net/ipv4/tcp_congestion_control");
@@ -262,13 +282,15 @@ pub fn multi_target_ping(custom_host: Option<&str>, count: u32) -> MultiTargetPi
 }
 
 pub fn measure_bufferbloat(target: &str) -> BufferbloatResult {
+    let now = || {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
+    };
+
     // 1. Measure unloaded baseline (idle latency)
     let unloaded = run_ping(target, 5);
-    let unloaded_avg = if unloaded.avg_ms > 0.0 {
-        unloaded.avg_ms
-    } else {
-        22.0
-    };
 
     // 2. Generate burst packet load in background thread
     let target_copy = target.to_string();
@@ -281,10 +303,28 @@ pub fn measure_bufferbloat(target: &str) -> BufferbloatResult {
     let loaded = run_ping(target, 5);
     let _ = load_handle.join();
 
+    let round1 = |v: f64| (v * 10.0).round() / 10.0;
+
+    // Never invent numbers when either ping got nothing back: the old
+    // 22 ms / +8 ms fallbacks made an offline or ICMP-blocked target look
+    // like a clean "B (GOOD) / STABLE" result.
+    if unloaded.packets_rx == 0 || loaded.packets_rx == 0 || unloaded.avg_ms <= 0.0 {
+        return BufferbloatResult {
+            target: target.to_string(),
+            unloaded_avg_ms: round1(unloaded.avg_ms),
+            loaded_avg_ms: round1(loaded.avg_ms),
+            delta_ms: 0.0,
+            grade: "N/A".to_string(),
+            status: "PING_FAILED".to_string(),
+            timestamp: now(),
+        };
+    }
+
+    let unloaded_avg = unloaded.avg_ms;
     let loaded_avg = if loaded.avg_ms > 0.0 {
         loaded.avg_ms
     } else {
-        unloaded_avg + 8.0
+        unloaded_avg
     };
 
     let delta = (loaded_avg - unloaded_avg).max(0.0);
@@ -300,15 +340,12 @@ pub fn measure_bufferbloat(target: &str) -> BufferbloatResult {
 
     BufferbloatResult {
         target: target.to_string(),
-        unloaded_avg_ms: (unloaded_avg * 10.0).round() / 10.0,
-        loaded_avg_ms: (loaded_avg * 10.0).round() / 10.0,
-        delta_ms: (delta * 10.0).round() / 10.0,
+        unloaded_avg_ms: round1(unloaded_avg),
+        loaded_avg_ms: round1(loaded_avg),
+        delta_ms: round1(delta),
         grade: grade.to_string(),
         status: if delta >= 60.0 { "BUFFERBLOAT_DETECTED" } else { "STABLE" }.to_string(),
-        timestamp: SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0),
+        timestamp: now(),
     }
 }
 

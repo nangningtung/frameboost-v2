@@ -100,6 +100,21 @@ static NET_CACHE: Mutex<Option<(NetState, Instant)>> = Mutex::new(None);
 /// update it immediately on every toggle.
 static HEADS_UP_CACHE: Mutex<Option<(bool, Instant)>> = Mutex::new(None);
 
+/// Last FPS measurement served by the IPC `snapshot` route. It must live here
+/// and not as a per-request local: a fresh `Instant::now()` made the 1 s
+/// throttle in `take_snapshot` always pass, so every console poll spawned a
+/// binder FPS read AND fed `session::sample` with `age_ms == 0`, double-counting
+/// frames/jank and CSV rows.
+static IPC_FPS: Mutex<Option<(Option<fps::FpsReport>, Instant)>> = Mutex::new(None);
+
+fn with_ipc_fps<R>(
+    f: impl FnOnce(&mut Option<fps::FpsReport>, &mut Instant) -> R,
+) -> R {
+    let mut guard = IPC_FPS.lock().unwrap_or_else(|e| e.into_inner());
+    let entry = guard.get_or_insert_with(|| (None, Instant::now()));
+    f(&mut entry.0, &mut entry.1)
+}
+
 pub fn set_heads_up_cache(blocked: bool) {
     if let Ok(mut c) = HEADS_UP_CACHE.lock() {
         *c = Some((blocked, Instant::now()));
@@ -481,9 +496,10 @@ fn handle_client(
 
     let response = if req == "snapshot" {
         let active_pkg = game_sink.read().unwrap().clone();
-        let mut last_fps = None;
-        let mut last_fps_time = Instant::now();
-        serde_json::to_string(&take_snapshot(start, &detector, current_st, &active_pkg, &mut last_fps, &mut last_fps_time)).unwrap_or_default()
+        serde_json::to_string(&with_ipc_fps(|last_fps, last_fps_time| {
+            take_snapshot(start, &detector, current_st, &active_pkg, last_fps, last_fps_time)
+        }))
+        .unwrap_or_default()
     } else if req == "modules_get" {
         serde_json::to_string(&crate::harmony::cached(crate::harmony::CACHE_TTL)).unwrap_or_default()
     } else if req == "modules_scan" {
@@ -658,34 +674,85 @@ fn handle_client(
             Ok(_) => format!(r#"{{"status":"ok","bypass":{}}}"#, v == "0"),
             Err(e) => format!(r#"{{"status":"error","message":"{}"}}"#, e),
         }
-    } else if let Some(preset_name) = req.strip_prefix("apply_preset ") {
-        let fg = GameDetector::get_foreground_pkg();
-        let in_game = {
-            let mut det = detector.write().unwrap();
-            det.is_game_fast(&fg).unwrap_or_else(|| det.is_game(&fg))
+    } else if let Some(rest) = req.strip_prefix("apply_preset ") {
+        // `apply_preset <preset> [pkg]`. The optional package lets the console
+        // target the game it is showing instead of whatever happens to be in
+        // the foreground (usually the console itself), and keeps that game's
+        // auto-BBR choice. The one-argument form stays backward compatible.
+        let mut parts = rest.split_whitespace();
+        let preset_arg = parts.next().unwrap_or("").trim();
+        let explicit_pkg = parts.next().map(|s| s.trim().to_string());
+        let preset = crate::profile::Preset::from_str(preset_arg);
+        let preset_label = preset.as_str().to_string();
+
+        let target_pkg = match explicit_pkg.as_deref() {
+            Some(pkg) if !pkg.is_empty() => pkg.to_string(),
+            _ => GameDetector::get_foreground_pkg(),
         };
-        if !in_game {
-            // The console runs in the foreground while the game is paused in
-            // the background. Applying clocks there would leave them stuck, so
-            // only persist the choice; the daemon applies it on game launch.
-            r#"{"status":"idle","message":"Profile saved; applies on next launch"}"#.to_string()
+
+        let fg = GameDetector::get_foreground_pkg();
+        let behind_console = explicit_pkg.is_some() && target_pkg != fg;
+
+        if behind_console {
+            // Applying clocks to a game that is not in front would leave them
+            // stuck with no session to roll them back, so only persist the
+            // choice and let the daemon apply it on launch.
+            match crate::profile::GameProfile::save_preset_only(&target_pkg, &preset_label) {
+                Ok(_) => format!(
+                    r#"{{"status":"saved","message":"Profile saved; applies on next launch","pkg":"{}","preset":"{}"}}"#,
+                    target_pkg, preset_label
+                ),
+                Err(e) => format!(r#"{{"status":"error","message":"{}"}}"#, e),
+            }
         } else {
-            let preset = crate::profile::Preset::from_str(preset_name.trim());
-            let prof = crate::profile::GameProfile::build("MANUAL", preset, true);
-            let boost = crate::apply::BoostProfile {
-                name: prof.preset.clone(),
-                gpu_gov: prof.gpu_gov.clone(),
-                gpu_min: prof.gpu_min,
-                gpu_max: prof.gpu_max,
-                cpu0_gov: prof.cpu0_gov.clone(),
-                cpu4_gov: prof.cpu4_gov.clone(),
-                cpu0_min: prof.cpu0_min,
-                cpu4_min: prof.cpu4_min,
-                cpu0_max: prof.cpu0_max,
-                cpu4_max: prof.cpu4_max,
+            let in_game = {
+                let mut det = detector.write().unwrap();
+                det.is_game_fast(&target_pkg)
+                    .unwrap_or_else(|| det.is_game(&target_pkg))
             };
-            let res = crate::apply::apply_profile(&boost);
-            format!(r#"{{"status":"{}","preset":"{}"}}"#, if res.success { "ok" } else { "fail" }, prof.preset)
+            if !in_game || target_pkg.is_empty() || target_pkg == "com.secreto.space" {
+                // The console runs in the foreground while the game is paused
+                // in the background. Applying clocks there would leave them
+                // stuck, so only persist the choice; the daemon applies it on
+                // game launch.
+                r#"{"status":"idle","message":"Profile saved; applies on next launch"}"#.to_string()
+            } else {
+                // Persist the choice for the explicit package too: the daemon
+                // resolves the active profile from game_profiles every 5 s, so
+                // a runtime-only apply would be reverted on the next keep-alive.
+                if explicit_pkg.is_some() {
+                    let _ = crate::profile::GameProfile::save_preset_only(
+                        &target_pkg,
+                        &preset_label,
+                    );
+                }
+                // Reuse the game's own auto-BBR choice instead of hardcoding it.
+                let auto_bbr = crate::profile::GameProfile::for_package(&target_pkg).auto_bbr;
+                let prof = crate::profile::GameProfile::build(&target_pkg, preset, auto_bbr);
+                let boost = crate::apply::BoostProfile {
+                    name: prof.preset.clone(),
+                    gpu_gov: prof.gpu_gov.clone(),
+                    gpu_min: prof.gpu_min,
+                    gpu_max: prof.gpu_max,
+                    cpu0_gov: prof.cpu0_gov.clone(),
+                    cpu4_gov: prof.cpu4_gov.clone(),
+                    cpu0_min: prof.cpu0_min,
+                    cpu4_min: prof.cpu4_min,
+                    cpu0_max: prof.cpu0_max,
+                    cpu4_max: prof.cpu4_max,
+                };
+                // apply_profile captures a stock snapshot before the first
+                // write and readback-verifies every knob, so this stays on the
+                // safe path.
+                let res = crate::apply::apply_profile(&boost);
+                format!(
+                    r#"{{"status":"{}","preset":"{}","pkg":"{}","errors":{}}}"#,
+                    if res.success { "ok" } else { "fail" },
+                    prof.preset,
+                    target_pkg,
+                    serde_json::to_string(&res.errors).unwrap_or_else(|_| "[]".to_string())
+                )
+            }
         }
     } else if req == "session_status" {
         let info = crate::session::info();
@@ -923,6 +990,10 @@ fn handle_client(
             },
             "stop" => {
                 running.store(false, Ordering::Relaxed);
+                // A screenrecord running with --time-limit 0 would keep
+                // recording (and hold a stale pid file) long after the daemon
+                // is gone, so shut it down before restoring the platform.
+                crate::capture::stop_if_recording("shutdown");
                 let _ = restore_all();
                 r#"{"status":"ok","message":"shutting down"}"#.to_string()
             }
@@ -951,6 +1022,8 @@ fn main() {
     // starts. Puts every interrupted session back to stock and exits without
     // binding the socket, so it can never fight a live daemon.
     if std::env::args().any(|a| a == "--restore") {
+        // Never leave an orphaned screenrecord behind on the recovery path.
+        crate::capture::stop_if_recording("restore");
         let _ = crate::session::recover();
         if let Some(msg) = crate::render::recover() {
             log_line(&msg);
@@ -1012,7 +1085,7 @@ fn main() {
     let game_sink = Arc::new(RwLock::new(String::new()));
     let detector = Arc::new(RwLock::new(GameDetector::new()));
 
-    log_line(&format!("Secreto Space daemon v0.1.8 started (pid={})", std::process::id()));
+    log_line(&format!("Secreto Space daemon v0.1.9 started (pid={})", std::process::id()));
 
     // 0. Install the powercfg contract (Scene/upref-style external UI).
     crate::powercfg::setup();
@@ -1073,6 +1146,7 @@ fn main() {
 
     // Clean exit: restore all stock knobs
     log_line("Secreto Space daemon stopping, restoring stock...");
+    crate::capture::stop_if_recording("daemon_exit");
     let _ = restore_all();
     let _ = fs::remove_file(SOCK_PATH);
 }

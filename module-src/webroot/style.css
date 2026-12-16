@@ -3407,3 +3407,653 @@ button:disabled,
   .tab-panel.active { animation: none; }
   .nav-tab, .nav-tab.active .nav-indicator { transition: none; }
 }
+
+/* =================================================================
+   Secreto Compact UI (v0.1.9)
+   One calm, neutral dark language for every tab: opaque cards, an
+   8dp rhythm, readable labels (>= 11px), 48dp touch targets, and
+   no glass blur / neon glow / heavy gradients.
+   ================================================================= */
+
+:root {
+  --tap: 48px;
+  --bg-surface: #1A1B20;
+  --bg-raised: #23252C;
+  --bg-inset: #0D0E11;
+  --line: rgba(231, 224, 236, 0.09);
+  --line-strong: rgba(231, 224, 236, 0.16);
+  /* Unify the tonal ladder with the neutral base palette */
+  --surface-lowest: #0D0E11;
+  --surface-low: #15161B;
+  --surface-mid: #1A1B20;
+  --surface-high: #23252C;
+  --surface-variant: #23252C;
+  --accent-container: var(--accent-soft);
+  --accent-container-strong: var(--accent-soft);
+  --secondary-container: var(--accent-soft);
+  --shadow-card: none;
+  --shadow-float: 0 8px 20px rgba(0, 0, 0, 0.35);
+  --radius-xl: 20px;
+  --radius-lg: 18px;
+  --radius-md: 14px;
+  --radius-sm: 10px;
+}
+
+body {
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+/* ---- Shell & rhythm ---- */
+.app-container {
+  padding-top: max(10px, env(safe-area-inset-top));
+}
+
+.hud-main {
+  padding: 0 12px calc(var(--safe-bottom) + 8px + env(safe-area-inset-bottom));
+}
+
+.tab-panel.active {
+  gap: 8px;
+}
+
+/* ---- Cards: opaque, quiet, consistent ---- */
+.panel,
+#tab-session .panel,
+#tab-policy .panel,
+#tab-system .panel,
+#tab-system .panel:not(.attribution-card) {
+  background: var(--bg-surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  padding: 12px 14px;
+}
+
+#tab-session .cluster {
+  background: var(--bg-surface);
+  box-shadow: none;
+}
+
+#tab-system .harmony-card {
+  background: var(--bg-inset);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  padding: 8px 10px;
+}
+
+.panel-head,
+#tab-session .panel-head,
+#tab-policy .panel-head,
+#tab-system .panel-head {
+  margin-bottom: 8px;
+  gap: 8px;
+}
+
+.panel-title,
+#tab-session .panel-title,
+#tab-policy .panel-title,
+#tab-system .panel-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-mid);
+}
+
+.panel-note,
+.sub-hint,
+.action-desc,
+.setting-desc,
+.harmony-detail,
+.harmony-reason,
+.harmony-message {
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.panel-note.block {
+  margin-bottom: 8px;
+}
+
+.section-header {
+  margin-bottom: 4px;
+  padding: 0 2px;
+}
+
+.section-header h2 {
+  font-size: 19px;
+  letter-spacing: -0.015em;
+}
+
+.surface-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+}
+
+#game-detail-view .game-detail-hero {
+  background: var(--bg-inset);
+}
+
+/* ---- Labels: never below 11px ---- */
+.badge,
+.battery-status-badge,
+.brand-pill,
+.btn-hud-pill,
+.state-label,
+.engine-badge-text,
+.hero-preset-tag,
+.instrument-label,
+.spec-label,
+.radial-unit,
+.radial-sub-label,
+.battery-meta-label,
+.load-label,
+.load-foot,
+.chip-key,
+.chip-name,
+.mp-name,
+.mp-host,
+.mp-sub,
+.meta-label,
+.ping-unit,
+.metric-label,
+.bb-label,
+.credit-badge,
+.session-status-badge,
+.session-tel-label,
+.session-timer,
+.harmony-badge,
+.harmony-chip-policy,
+.harmony-action,
+.harmony-subhead,
+.harmony-meta,
+.harmony-chip,
+.harmony-control-label,
+.harmony-plan-more,
+.harmony-plan-note,
+.harmony-adapter-sync,
+.harmony-version,
+.harmony-owner,
+.harmony-conflict-mods,
+.harmony-apply-status,
+.diagnostics > summary span,
+.report-row .report-flag,
+.game-detail-label,
+.detail-collapse-count,
+.carousel-hero-meta,
+.carousel-hero-preset,
+.carousel-hero-sub,
+.cover-card .game-tile-sub,
+.game-tile-source,
+.game-tile-preset,
+.game-tile-sub,
+.preset-segment-btn {
+  font-size: 11px;
+}
+
+.badge {
+  padding: 4px 9px;
+  letter-spacing: 0.04em;
+}
+
+.badge.glass,
+.pill.glass,
+.auto-badge {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: var(--accent-soft);
+}
+
+/* ---- Buttons: 48dp targets, flat accents ---- */
+.btn,
+.hud-btn {
+  min-height: var(--tap);
+  padding: 0 16px;
+  font-size: 13px;
+}
+
+.btn-icon-only {
+  min-width: 48px;
+  min-height: 48px;
+}
+
+.quick-dock-grid {
+  gap: 8px;
+}
+
+.quick-action-btn {
+  min-height: 52px;
+  padding: 0 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-inset);
+  border-color: var(--line);
+}
+
+.quick-action-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+}
+
+.quick-action-btn .btn-label {
+  font-size: 12.5px;
+}
+
+.quick-action-btn .btn-icon {
+  width: 20px;
+  height: 20px;
+}
+
+.preset-segmented-control,
+#tab-policy .preset-segmented-control,
+#tab-session .preset-segmented-control {
+  gap: 4px;
+  padding: 4px;
+  border-radius: 16px;
+  background: var(--bg-inset);
+  border: 1px solid var(--line);
+}
+
+.preset-segment-btn,
+#tab-policy .preset-segment-btn,
+#tab-session .preset-segment-btn {
+  min-height: 48px;
+  border-radius: 12px;
+  font-size: 11.5px;
+  letter-spacing: 0.04em;
+}
+
+.preset-segment-btn.active,
+#tab-policy .preset-segment-btn.active,
+#tab-session .preset-segment-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+  box-shadow: none;
+}
+
+.preset-idle-hint {
+  font-size: 11.5px;
+}
+
+/* ---- Settings rows ---- */
+.setting-row,
+#tab-policy .setting-row,
+#tab-system .setting-row,
+#tab-policy .wrap-row,
+#tab-system .wrap-row {
+  background: var(--bg-inset);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+}
+
+.setting-row:first-of-type {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+
+#tab-policy .setting-row + .setting-row,
+#tab-system .setting-row + .setting-row,
+#tab-policy .wrap-row + .wrap-row,
+#tab-system .wrap-row + .wrap-row {
+  margin-top: 8px;
+}
+
+.setting-title {
+  font-size: 13px;
+}
+
+/* ---- Session tab ---- */
+.session-header {
+  margin-bottom: 8px;
+}
+
+.session-telemetry {
+  padding-top: 8px;
+  gap: 4px;
+}
+
+.session-tel-cell {
+  padding: 6px 2px;
+  border-radius: 10px;
+}
+
+.session-tel-value {
+  font-size: 14px;
+}
+
+.session-note {
+  font-size: 11.5px;
+  margin: 8px 0 6px;
+}
+
+.session-actions {
+  gap: 6px;
+}
+
+.diagnostics {
+  border-radius: var(--radius-md);
+}
+
+.diagnostics > summary {
+  min-height: 48px;
+  padding: 12px 14px;
+  font-size: 13px;
+}
+
+.diagnostics-body {
+  gap: 8px;
+  padding: 0 14px 12px;
+}
+
+.diagnostics-body .panel {
+  padding: 10px 12px;
+}
+
+/* ---- Games tab: tighter cards, scannable text ---- */
+.games-grid {
+  gap: 8px;
+}
+
+.game-item {
+  height: 184px;
+  padding: 8px;
+  border-color: var(--line);
+  border-radius: var(--radius-lg);
+}
+
+.game-item:hover,
+.game-item:focus-visible {
+  transform: none;
+  border-color: var(--line-strong);
+}
+
+.game-item.active-profile {
+  border-color: var(--accent-line);
+  box-shadow: none;
+}
+
+.game-item .game-tile-icon {
+  width: 46px;
+  height: 46px;
+  margin: -23px 0 0 -23px;
+  border-radius: 13px;
+  box-shadow: none;
+}
+
+.game-tile-source,
+.game-tile-preset {
+  padding: 2px 6px;
+  letter-spacing: 0.03em;
+}
+
+.game-tile-title {
+  font-size: 13px;
+}
+
+.game-tile-sub {
+  margin-top: 1px;
+}
+
+.game-tile-bottom {
+  margin: -8px;
+  padding: 20px 8px 8px;
+}
+
+.game-play-btn {
+  min-height: 48px;
+  margin-top: 6px;
+  padding: 0 16px;
+  font-size: 12.5px;
+  box-shadow: none;
+}
+
+.game-play-btn:hover,
+.game-play-btn:active {
+  transform: none;
+  box-shadow: none;
+}
+
+.games-carousel-view {
+  gap: 4px;
+}
+
+.carousel-stage {
+  height: 316px;
+}
+
+.cover-card {
+  width: 216px;
+  height: 280px;
+  padding: 12px;
+  border-color: var(--line);
+  border-radius: 24px;
+}
+
+.cover-card-active {
+  border-color: var(--accent);
+  box-shadow: none;
+}
+
+.cover-card .game-tile-bottom {
+  margin: -12px;
+  padding: 24px 10px 10px;
+}
+
+.cover-card .game-tile-title {
+  font-size: 14px;
+}
+
+.cover-card .game-tile-initial {
+  font-size: 54px;
+}
+
+.carousel-hero {
+  padding: 2px 12px 6px;
+}
+
+.carousel-hero-meta {
+  margin-bottom: 4px;
+  padding: 2px 9px;
+}
+
+.carousel-hero-title {
+  font-size: 17px;
+}
+
+.carousel-hero-sub {
+  margin-top: 1px;
+}
+
+.carousel-hero-actions {
+  margin-top: 8px;
+}
+
+.carousel-hero-tune {
+  min-height: 48px;
+  font-size: 12.5px;
+}
+
+.carousel-dots {
+  padding: 0;
+}
+
+/* Game detail: denser stack */
+.game-detail {
+  gap: 8px;
+}
+
+.game-detail-presets {
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.game-detail-presets .btn {
+  min-height: 48px;
+  padding: 0 10px;
+}
+
+.game-detail-hero {
+  gap: 10px;
+}
+
+.game-detail-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+}
+
+.game-detail-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.game-detail-label {
+  margin-bottom: 6px;
+}
+
+.detail-collapse-head {
+  min-height: 48px;
+  margin: 0;
+  padding: 4px 0;
+}
+
+.game-detail-remove {
+  margin-top: 2px;
+}
+
+.scale-segmented .btn {
+  min-height: 48px;
+}
+
+.scale-note {
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.report-row {
+  padding: 7px 10px;
+  border-radius: 12px;
+}
+
+.report-advice {
+  padding: 8px 10px;
+  font-size: 12px;
+}
+
+/* ---- Network / System ---- */
+.ping-circle {
+  width: 84px;
+  height: 84px;
+}
+
+.net-header-row {
+  margin-bottom: 8px;
+}
+
+.multi-ping-row {
+  min-height: 48px;
+  padding: 6px 8px;
+}
+
+.net-controls {
+  gap: 6px;
+}
+
+.bufferbloat-grid {
+  margin-bottom: 8px;
+}
+
+.setting-row .hud-btn,
+.wrap-row .hud-btn {
+  flex: 0 0 auto;
+}
+
+.harmony-subhead {
+  margin: 10px 0 4px;
+}
+
+.harmony-modules,
+.harmony-ownership,
+.harmony-conflicts {
+  gap: 6px;
+}
+
+.harmony-card,
+.harmony-row,
+.harmony-adapter,
+.harmony-recommendation {
+  background: var(--bg-inset);
+  border-radius: var(--radius-md);
+  padding: 8px 10px;
+}
+
+.harmony-controls {
+  padding: 10px;
+  margin-bottom: 8px;
+}
+
+.daemon-meta-card {
+  gap: 4px;
+}
+
+.meta-row {
+  font-size: 11px;
+}
+
+.probe-row {
+  padding: 8px 12px;
+}
+
+/* ---- Bottom navigation ---- */
+.hud-nav {
+  gap: 2px;
+  max-width: 520px;
+  padding: 4px 6px;
+  margin: 0 auto calc(6px + env(safe-area-inset-bottom));
+  background: rgba(16, 17, 20, 0.96);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+}
+
+.nav-tab {
+  gap: 2px;
+  min-height: 52px;
+  border-radius: 16px;
+}
+
+.nav-indicator {
+  width: 52px;
+  height: 26px;
+}
+
+.nav-label {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+
+.nav-tab.active .nav-indicator {
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  box-shadow: none;
+  transform: none;
+}
+
+/* ---- Toast ---- */
+.toast {
+  bottom: 92px;
+  border-color: var(--line-strong);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+}

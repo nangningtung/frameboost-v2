@@ -9,6 +9,7 @@
     <!-- ============================================================== -->
     <FrameLayout
         android:id="@+id/view_bubble"
+                android:contentDescription="Handle Secreto Space, geser untuk membuka panel"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content">
 
@@ -126,7 +127,7 @@
                         android:maxLines="1"
                         android:text="Game Space"
                         android:textColor="#FFFFFF"
-                        android:textSize="9.5sp" />
+                        android:textSize="10.5sp" />
                 </LinearLayout>
 
                 <TextView
@@ -164,7 +165,7 @@
                         android:fontFamily="sans-serif-medium"
                         android:text="SESSION"
                         android:textColor="#FFFFFF"
-                        android:textSize="8sp"
+                        android:textSize="10sp"
                         android:textStyle="normal" />
 
                     <TextView
@@ -191,7 +192,7 @@
                         android:fontFamily="monospace"
                         android:text="JANK"
                         android:textColor="#FFFFFF"
-                        android:textSize="8sp"
+                        android:textSize="10sp"
                         android:textStyle="normal" />
 
                     <TextView
@@ -218,7 +219,7 @@
                         android:fontFamily="monospace"
                         android:text="ASLEEP"
                         android:textColor="#FFFFFF"
-                        android:textSize="8sp"
+                        android:textSize="10sp"
                         android:textStyle="normal" />
 
                     <TextView
@@ -245,7 +246,7 @@
                         android:fontFamily="monospace"
                         android:text="THERMAL"
                         android:textColor="#FFFFFF"
-                        android:textSize="8sp"
+                        android:textSize="10sp"
                         android:textStyle="normal" />
 
                     <TextView
@@ -287,7 +288,7 @@
                             android:fontFamily="sans-serif-medium"
                             android:text="REALTIME FPS"
                             android:textColor="#FFFFFF"
-                            android:textSize="9sp"
+                            android:textSize="10sp"
                             android:textStyle="normal" />
 
                         <TextView
@@ -314,7 +315,7 @@
                         android:paddingBottom="3dp"
                         android:text="-- MS"
                         android:textColor="#FFFFFF"
-                        android:textSize="9sp"
+                        android:textSize="10sp"
                         android:textStyle="normal" />
                 </LinearLayout>
 
@@ -339,7 +340,7 @@
                             android:layout_height="wrap_content"
                             android:text="GPU CLK"
                             android:textColor="#FFFFFF"
-                            android:textSize="9sp"
+                            android:textSize="10sp"
                             android:textStyle="normal" />
 
                         <TextView
@@ -350,7 +351,7 @@
                             android:fontFamily="sans-serif-medium"
                             android:text="N/A"
                             android:textColor="#F1F5F9"
-                            android:textSize="10.5sp"
+                            android:textSize="11sp"
                             android:textStyle="normal" />
                     </LinearLayout>
 
@@ -367,7 +368,7 @@
                             android:layout_height="wrap_content"
                             android:text="CPU BIG"
                             android:textColor="#FFFFFF"
-                            android:textSize="9sp"
+                            android:textSize="10sp"
                             android:textStyle="normal" />
 
                         <TextView
@@ -378,7 +379,7 @@
                             android:fontFamily="sans-serif-medium"
                             android:text="N/A"
                             android:textColor="#F1F5F9"
-                            android:textSize="10.5sp"
+                            android:textSize="11sp"
                             android:textStyle="normal" />
                     </LinearLayout>
                 </LinearLayout>
@@ -402,7 +403,7 @@
                             android:layout_height="wrap_content"
                             android:text="NETWORK"
                             android:textColor="#FFFFFF"
-                            android:textSize="9sp"
+                            android:textSize="10sp"
                             android:textStyle="normal" />
 
                         <TextView
@@ -413,7 +414,7 @@
                             android:fontFamily="sans-serif-medium"
                             android:text="N/A"
                             android:textColor="#E2E2E9"
-                            android:textSize="10.5sp"
+                            android:textSize="11sp"
                             android:textStyle="normal" />
                     </LinearLayout>
 
@@ -430,7 +431,7 @@
                             android:layout_height="wrap_content"
                             android:text="BATTERY"
                             android:textColor="#FFFFFF"
-                            android:textSize="9sp"
+                            android:textSize="10sp"
                             android:textStyle="normal" />
 
                         <TextView
@@ -441,7 +442,7 @@
                             android:fontFamily="sans-serif-medium"
                             android:text="N/A"
                             android:textColor="#F1F5F9"
-                            android:textSize="10.5sp"
+                            android:textSize="11sp"
                             android:textStyle="normal" />
                     </LinearLayout>
                 </LinearLayout>
@@ -474,7 +475,7 @@
                     android:fontFamily="sans-serif-medium"
                     android:text="QUICK GAMING TOOLS"
                     android:textColor="#FFFFFF"
-                    android:textSize="9sp"
+                    android:textSize="10sp"
                     android:textStyle="normal" />
 
                 <!-- Row 1: DND (full width) -->
@@ -501,7 +502,7 @@
                         android:text="FOCUS DND"
                         android:textAllCaps="false"
                         android:textColor="#FFFFFF"
-                        android:textSize="10.5sp"
+                        android:textSize="11sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
@@ -531,7 +532,7 @@
                         android:text="BYPASS CHG"
                         android:textAllCaps="false"
                         android:textColor="#F1F5F9"
-                        android:textSize="10.5sp"
+                        android:textSize="11sp"
                         android:textStyle="bold" />
 
                     <Button
@@ -553,7 +554,7 @@
                         android:text="NO GOS"
                         android:textAllCaps="false"
                         android:textColor="#F1F5F9"
-                        android:textSize="10.5sp"
+                        android:textSize="11sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
@@ -565,7 +566,7 @@
                     android:fontFamily="sans-serif-medium"
                     android:text="CAPTURE"
                     android:textColor="#FFFFFF"
-                    android:textSize="9sp"
+                    android:textSize="10sp"
                     android:textStyle="normal" />
 
                 <LinearLayout
@@ -590,7 +591,7 @@
                         android:text="SCREENSHOT"
                         android:textAllCaps="false"
                         android:textColor="#F1F5F9"
-                        android:textSize="10sp"
+                        android:textSize="11sp"
                         android:textStyle="bold" />
 
                     <Button
@@ -609,7 +610,7 @@
                         android:text="RECORD"
                         android:textAllCaps="false"
                         android:textColor="#FFFFFF"
-                        android:textSize="10sp"
+                        android:textSize="11sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
@@ -634,7 +635,7 @@
                         android:text="480p 6M"
                         android:textAllCaps="false"
                         android:textColor="#FFFFFF"
-                        android:textSize="9.5sp" />
+                        android:textSize="10.5sp" />
 
                     <Button
                         android:id="@+id/btn_rec_std"
@@ -651,7 +652,7 @@
                         android:text="720p 8M"
                         android:textAllCaps="false"
                         android:textColor="#FFFFFF"
-                        android:textSize="9.5sp" />
+                        android:textSize="10.5sp" />
 
                     <Button
                         android:id="@+id/btn_rec_high"
@@ -667,7 +668,7 @@
                         android:text="1080p 16M"
                         android:textAllCaps="false"
                         android:textColor="#FFFFFF"
-                        android:textSize="9.5sp" />
+                        android:textSize="10.5sp" />
                 </LinearLayout>
 
                 <!-- Divider removed: clean layout -->
@@ -679,7 +680,7 @@
                     android:fontFamily="sans-serif-medium"
                     android:text="PERFORMANCE PRESET"
                     android:textColor="#FFFFFF"
-                    android:textSize="9sp"
+                    android:textSize="10sp"
                     android:textStyle="normal" />
 
                 <LinearLayout
@@ -704,7 +705,7 @@
                         android:text="ECO"
                         android:textAllCaps="false"
                         android:textColor="#FFFFFF"
-                        android:textSize="9.5sp"
+                        android:textSize="10.5sp"
                         android:textStyle="bold" />
 
                     <Button
@@ -722,7 +723,7 @@
                         android:text="BAL"
                         android:textAllCaps="false"
                         android:textColor="#FFFFFF"
-                        android:textSize="9.5sp"
+                        android:textSize="10.5sp"
                         android:textStyle="bold" />
 
                     <Button
@@ -740,7 +741,7 @@
                         android:text="PERF"
                         android:textAllCaps="false"
                         android:textColor="#FFFFFF"
-                        android:textSize="9.5sp"
+                        android:textSize="10.5sp"
                         android:textStyle="bold" />
 
                     <Button
@@ -758,7 +759,7 @@
                         android:text="ESP"
                         android:textAllCaps="false"
                         android:textColor="#FFFFFF"
-                        android:textSize="9.5sp"
+                        android:textSize="10.5sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
@@ -779,7 +780,7 @@
                         android:fontFamily="sans-serif-medium"
                         android:text="FLOATING MONITOR"
                         android:textColor="#FFFFFF"
-                        android:textSize="9sp"
+                        android:textSize="10sp"
                         android:textStyle="normal" />
 
                     <TextView
@@ -789,7 +790,7 @@
                         android:fontFamily="sans-serif-medium"
                         android:text="ON"
                         android:textColor="#A8C7FA"
-                        android:textSize="9sp"
+                        android:textSize="10sp"
                         android:textStyle="normal" />
                 </LinearLayout>
 
@@ -815,7 +816,7 @@
                         android:text="OFF"
                         android:textAllCaps="false"
                         android:textColor="#FFFFFF"
-                        android:textSize="9sp"
+                        android:textSize="10sp"
                         android:textStyle="bold" />
 
                     <Button
@@ -833,7 +834,7 @@
                         android:text="FPS"
                         android:textAllCaps="false"
                         android:textColor="#FFFFFF"
-                        android:textSize="9sp"
+                        android:textSize="10sp"
                         android:textStyle="bold" />
 
                     <Button
@@ -851,7 +852,7 @@
                         android:text="+ TEMP"
                         android:textAllCaps="false"
                         android:textColor="#FFFFFF"
-                        android:textSize="9sp"
+                        android:textSize="10sp"
                         android:textStyle="bold" />
 
                     <Button
@@ -869,7 +870,7 @@
                         android:text="+ GPU"
                         android:textAllCaps="false"
                         android:textColor="#FFFFFF"
-                        android:textSize="9sp"
+                        android:textSize="10sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
@@ -881,7 +882,7 @@
                     android:gravity="center"
                     android:text="Secreto Space · Swipe to close"
                     android:textColor="#FFFFFF"
-                    android:textSize="9sp" />
+                    android:textSize="10sp" />
 
             </LinearLayout>
         </ScrollView>

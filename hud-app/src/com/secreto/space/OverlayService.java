@@ -1263,24 +1263,48 @@ public class OverlayService extends Service {
         if (btnQuickDnd != null) {
             btnQuickDnd.setOnClickListener(v -> {
                 triggerHaptic();
-                dndEnabled = !dndEnabled;
-                getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                        .edit().putBoolean("gaming_dnd", dndEnabled).apply();
-                updateDndButton();
-                if (actionExecutor != null) {
-                    actionExecutor.execute(() -> IpcClient.sendCommand("set_heads_up " + (dndEnabled ? "0" : "1")));
-                }
+                if (actionExecutor == null) return;
+                final boolean next = !dndEnabled;
+                actionExecutor.execute(() -> {
+                    String res = IpcClient.sendCommand("set_heads_up " + (next ? "0" : "1"));
+                    boolean ok = res != null && res.contains("\"status\":\"ok\"");
+                    if (handler == null) return;
+                    handler.post(() -> {
+                        if (ok) {
+                            dndEnabled = next;
+                            getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                                    .edit().putBoolean("gaming_dnd", dndEnabled).apply();
+                            updateDndButton();
+                        } else {
+                            dndEnabled = !next;
+                            updateDndButton();
+                            android.widget.Toast.makeText(this, "Gagal mengubah mode DND", android.widget.Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                });
             });
         }
 
         if (btnQuickBypass != null) {
             btnQuickBypass.setOnClickListener(v -> {
                 triggerHaptic();
-                bypassEnabled = !bypassEnabled;
-                updateBypassButton();
-                if (actionExecutor != null) {
-                    actionExecutor.execute(() -> IpcClient.sendCommand("set_bypass_charge " + (bypassEnabled ? "1" : "0")));
-                }
+                if (actionExecutor == null) return;
+                final boolean next = !bypassEnabled;
+                actionExecutor.execute(() -> {
+                    String res = IpcClient.sendCommand("set_bypass_charge " + (next ? "1" : "0"));
+                    boolean ok = res != null && res.contains("\"status\":\"ok\"");
+                    if (handler == null) return;
+                    handler.post(() -> {
+                        if (ok) {
+                            bypassEnabled = next;
+                            updateBypassButton();
+                        } else {
+                            bypassEnabled = !next;
+                            updateBypassButton();
+                            android.widget.Toast.makeText(this, "Gagal mengubah bypass charging", android.widget.Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                });
             });
         }
 
@@ -1291,11 +1315,23 @@ public class OverlayService extends Service {
                     android.widget.Toast.makeText(this, "ROM AOSP/GSI: Samsung GOS tidak ada (Bebas throttling)", android.widget.Toast.LENGTH_SHORT).show();
                     return;
                 }
-                gosDisabled = !gosDisabled;
-                updateGosButton();
-                if (actionExecutor != null) {
-                    actionExecutor.execute(() -> IpcClient.sendCommand(gosDisabled ? "gos_disable" : "gos_restore"));
-                }
+                if (actionExecutor == null) return;
+                final boolean next = !gosDisabled;
+                actionExecutor.execute(() -> {
+                    String res = IpcClient.sendCommand(next ? "gos_disable" : "gos_restore");
+                    boolean ok = res != null && res.contains("\"status\":\"ok\"");
+                    if (handler == null) return;
+                    handler.post(() -> {
+                        if (ok) {
+                            gosDisabled = next;
+                            updateGosButton();
+                        } else {
+                            gosDisabled = !next;
+                            updateGosButton();
+                            android.widget.Toast.makeText(this, "Gagal mengubah GOS", android.widget.Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                });
             });
         }
 
@@ -1931,6 +1967,13 @@ public class OverlayService extends Service {
             hasGos = data.hasGos;
             updateGosButton();
         }
+
+        if (data.headsUpBlocked != dndEnabled) {
+            dndEnabled = data.headsUpBlocked;
+            getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .edit().putBoolean("gaming_dnd", dndEnabled).apply();
+            updateDndButton();
+        }
     }
 
     private String formatSessionTime(long seconds) {
@@ -2027,8 +2070,14 @@ public class OverlayService extends Service {
         if (teleThread != null) {
             teleThread.quitSafely();
         }
+        if (handler != null) {
+            handler.removeCallbacksAndMessages(null);
+        }
         if (ioExecutor != null) {
             ioExecutor.shutdownNow();
+        }
+        if (actionExecutor != null) {
+            actionExecutor.shutdownNow();
         }
         if (overlayRoot != null && windowManager != null) {
             try {

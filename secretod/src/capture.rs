@@ -226,6 +226,9 @@ pub fn start(preset: &str) -> String {
 pub fn stop(reason: &str) -> String {
     let Some(pid) = read_pid() else {
         let _ = fs::remove_file(RECORD_PATH);
+        // A stale start stamp with no pid made the next status() report a
+        // bogus elapsed time, so clear it here as well.
+        let _ = fs::remove_file(RECORD_START);
         return reply("ok", "Not recording", "");
     };
     let path = fs::read_to_string(RECORD_PATH)
@@ -235,6 +238,7 @@ pub fn stop(reason: &str) -> String {
     if !pid_alive(pid) {
         let _ = fs::remove_file(RECORD_PID);
         let _ = fs::remove_file(RECORD_PATH);
+        let _ = fs::remove_file(RECORD_START);
         if !path.is_empty() && valid_file(&path) {
             media_scan(&path);
             return reply("ok", "Recording saved", &path);
@@ -252,6 +256,7 @@ pub fn stop(reason: &str) -> String {
     }
     let _ = fs::remove_file(RECORD_PID);
     let _ = fs::remove_file(RECORD_PATH);
+    let _ = fs::remove_file(RECORD_START);
     if path.is_empty() || !valid_file(&path) {
         return error("recording file missing after stop");
     }

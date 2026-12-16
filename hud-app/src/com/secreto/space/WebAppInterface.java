@@ -48,18 +48,32 @@ public class WebAppInterface {
         // version answered every such command with a "snapshot" reply, so the
         // nc -U fallback in app.js could never run the command it was given.
 
-        // General shell execution via su for full root capability
+        // General shell execution via su for full root capability. A hung `su`
+        // used to freeze the WebView forever and stderr was thrown away, so
+        // bound the wait and merge stderr into the reply.
         try {
-            Process p = Runtime.getRuntime().exec(new String[]{"su", "-c", cmd});
+            ProcessBuilder pb = new ProcessBuilder("su", "-c", cmd);
+            pb.redirectErrorStream(true);
+            final Process p = pb.start();
+            Thread watchdog = new Thread(() -> {
+                try {
+                    Thread.sleep(8000L);
+                    p.destroy();
+                } catch (InterruptedException ignored) {}
+            });
+            watchdog.setDaemon(true);
+            watchdog.start();
+            StringBuilder sb = new StringBuilder();
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
-                StringBuilder sb = new StringBuilder();
                 String line;
                 while ((line = reader.readLine()) != null) {
                     if (sb.length() > 0) sb.append("\n");
                     sb.append(line);
                 }
-                return sb.toString();
             }
+            p.waitFor();
+            watchdog.interrupt();
+            return sb.toString();
         } catch (Exception ignored) {}
 
         return "";

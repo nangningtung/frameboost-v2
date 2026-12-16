@@ -37,18 +37,29 @@
             android:name=".GameLibraryActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:screenOrientation="portrait"
-            android:exported="true"
+            android:exported="false"
             android:label="Game Space" />
 
         <service
             android:name=".OverlayService"
             android:process=":overlay"
             android:enabled="true"
-            android:exported="true"
+            android:exported="false"
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="In-game performance HUD overlay" />
+        </service>
+
+        <service
+            android:name=".QuickTileService"
+            android:label="@string/app_name"
+            android:icon="@drawable/ic_launcher"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
         </service>
 
         <receiver

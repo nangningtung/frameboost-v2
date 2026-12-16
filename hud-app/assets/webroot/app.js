@@ -302,6 +302,31 @@
   }
 
   let ipcSeq = 0;
+  // Reply JSON dari daemon, atau null bila daemon offline / balasannya bukan JSON.
+  function parseCmdResult(raw) {
+    if (!raw) return null;
+    if (typeof raw === "object") return raw;
+    if (typeof raw !== "string") return null;
+    try {
+      const j = JSON.parse(raw);
+      return j && typeof j === "object" ? j : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // Command baru dianggap sukses bila daemon eksplisit membalas status "ok".
+  function cmdSucceeded(raw) {
+    const j = parseCmdResult(raw);
+    return !!(j && String(j.status || "").toLowerCase() === "ok");
+  }
+
+  function cmdErrorMessage(raw, fallback) {
+    const j = parseCmdResult(raw);
+    if (j && j.message && String(j.message).trim()) return String(j.message).trim();
+    return fallback || "Daemon tidak merespons.";
+  }
+
   function sendSocketCmd(cmd) {
     if (window._nativeBridge && typeof window._nativeBridge.sendSocketAsync === "function") {
       return new Promise((resolve) => {
@@ -1224,7 +1249,7 @@
               : r.reason === "idle"
                 ? ""
                 : r.reason || "";
-            return `<div class="report-row"><span class="report-when">${reportWhen(r.started_at)}</span><span class="report-flag">${flag}</span><span class="report-metrics">${metrics}</span></div>`;
+            return `<div class="report-row"><span class="report-when">${escapeHtml(reportWhen(r.started_at))}</span><span class="report-flag">${escapeHtml(flag)}</span><span class="report-metrics">${escapeHtml(metrics)}</span></div>`;
           })
           .join("");
       }
@@ -1285,7 +1310,8 @@
           .map((e) => {
             const sizeKb = e.size ? `${Math.round(e.size / 1024)}KB` : "";
             const when = reportWhen(e.mtime);
-            return `<div class="report-row"><span class="report-when">${when}</span><span class="report-flag">${sizeKb}</span><span class="report-metrics"><button class="btn btn-secondary btn-sm export-view-btn" data-stem="${e.stem}">View</button> <button class="btn btn-secondary btn-sm export-dl-btn" data-stem="${e.stem}">Copy</button></span></div>`;
+            const stemEsc = escapeHtml(e.stem || "");
+            return `<div class="report-row"><span class="report-when">${escapeHtml(when)}</span><span class="report-flag">${escapeHtml(sizeKb)}</span><span class="report-metrics"><button class="btn btn-secondary btn-sm export-view-btn" data-stem="${stemEsc}">View</button> <button class="btn btn-secondary btn-sm export-dl-btn" data-stem="${stemEsc}">Copy</button></span></div>`;
           })
           .join("");
         // Wire up view/copy buttons.
@@ -1343,6 +1369,8 @@
   }
 
   let renderStatus = null;
+  let renderScaleSeq = 0;
+  let renderScaleLoading = false;
 
   function paintRenderScale(pkg) {
     const group = document.getElementById("detail-scale-group");
@@ -1352,10 +1380,14 @@
     const mode = supported ? (renderStatus.scales || {})[pkg] || "native" : "native";
     group.querySelectorAll(".detail-scale").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.scale === mode);
-      btn.disabled = !supported;
+      btn.disabled = renderScaleLoading || !supported;
     });
     if (note) {
-      if (!supported) {
+      if (renderScaleLoading) {
+        note.textContent = "Memuat status render scale...";
+      } else if (!renderStatus) {
+        note.textContent = "Status render scale belum bisa dibaca. Periksa koneksi daemon lalu buka ulang detail game.";
+      } else if (!supported) {
         note.textContent = "This ROM does not expose wm size. Render scale is unavailable.";
       } else {
         const active = renderStatus.override_size
@@ -1367,14 +1399,21 @@
   }
 
   async function loadRenderScale(pkg) {
-    const raw = await sendSocketCmd("get_render_scale");
-    if (!raw || typeof raw !== "string") return;
-    try {
-      renderStatus = JSON.parse(raw).render || null;
-    } catch (e) {
-      renderStatus = null;
-    }
+    const seq = ++renderScaleSeq;
+    renderScaleLoading = true;
     paintRenderScale(pkg);
+    const raw = await sendSocketCmd("get_render_scale");
+    if (seq !== renderScaleSeq) return; // sudah ada permintaan yang lebih baru
+    renderScaleLoading = false;
+    const j = parseCmdResult(raw);
+    if (!j || String(j.status || "").toLowerCase() !== "ok") {
+      renderStatus = null;
+      paintRenderScale(selectedGamePkg || pkg);
+      showToast("Render scale gagal dimuat: " + cmdErrorMessage(raw));
+      return;
+    }
+    renderStatus = j.render || null;
+    paintRenderScale(selectedGamePkg || pkg);
   }
 
   function renderSnapshot(data) {
@@ -1972,16 +2011,20 @@
   }
 
   function gameCardInnerHTML(game, d) {
+    const nameEsc = escapeHtml(game.name || "");
+    const pkgEsc = escapeHtml(game.pkg || "");
+    const presetEsc = escapeHtml(d.currentPreset || "BALANCED");
+    const presetClass = escapeHtml(String(d.currentPreset || "BALANCED").toLowerCase());
     return `
       <div class="game-tile-top">
-        <span class="game-tile-source ${d.sourceClass}">${d.sourceLabel}</span>
-        <span class="game-tile-preset preset-badge preset-badge-${d.currentPreset.toLowerCase()}">${d.currentPreset}</span>
+        <span class="game-tile-source ${escapeHtml(d.sourceClass)}">${escapeHtml(d.sourceLabel)}</span>
+        <span class="game-tile-preset preset-badge preset-badge-${presetClass}">${presetEsc}</span>
       </div>
-      <div class="game-tile-initial">${d.initial}</div>
+      <div class="game-tile-initial">${escapeHtml(d.initial)}</div>
       <div class="game-tile-bottom">
-        <div class="game-tile-title">${game.name}</div>
-        <div class="game-tile-sub">${game.pkg}</div>
-        <button class="game-play-btn inline-launch" data-pkg="${game.pkg}" aria-label="Play ${game.name}" title="Play ${game.name}">
+        <div class="game-tile-title">${nameEsc}</div>
+        <div class="game-tile-sub">${pkgEsc}</div>
+        <button class="game-play-btn inline-launch" data-pkg="${pkgEsc}" aria-label="Play ${nameEsc}" title="Play ${nameEsc}">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
           <span>Play</span>
         </button>
@@ -2287,20 +2330,21 @@
         const idx = slot % N;
         const game = games[idx];
         const d = buildGameCardData(game);
+        const presetClass = escapeHtml(String(d.currentPreset || "BALANCED").toLowerCase());
         return `
           <div class="cover-card"
-               data-pkg="${game.pkg}"
+               data-pkg="${escapeHtml(game.pkg || "")}"
                data-idx="${idx}"
                data-slot="${slot}"
-               style="--tile-hue: ${d.hue};">
+               style="--tile-hue: ${Number(d.hue) || 0};">
             <div class="game-tile-top">
-              <span class="game-tile-source ${d.sourceClass}">${d.sourceLabel}</span>
-              <span class="game-tile-preset preset-badge preset-badge-${d.currentPreset.toLowerCase()}">${d.currentPreset}</span>
+              <span class="game-tile-source ${escapeHtml(d.sourceClass)}">${escapeHtml(d.sourceLabel)}</span>
+              <span class="game-tile-preset preset-badge preset-badge-${presetClass}">${escapeHtml(d.currentPreset)}</span>
             </div>
-            <div class="game-tile-initial">${d.initial}</div>
+            <div class="game-tile-initial">${escapeHtml(d.initial)}</div>
             <div class="game-tile-bottom">
-              <div class="game-tile-title">${game.name}</div>
-              <div class="game-tile-sub">${game.pkg}</div>
+              <div class="game-tile-title">${escapeHtml(game.name || "")}</div>
+              <div class="game-tile-sub">${escapeHtml(game.pkg || "")}</div>
             </div>
           </div>
         `;
@@ -2418,18 +2462,19 @@
   const gameDetailView = document.getElementById("game-detail-view");
   let selectedGamePkg = "";
 
-  function openGameDetail(pkg) {
-    const game = (allGames || []).find((g) => g.pkg === pkg);
+  // Cat detail game tanpa memuat ulang laporan/ekspor/render-scale/art.
+  function paintGameDetailHeader(game, opts) {
     if (!game) return;
-    selectedGamePkg = pkg;
     document.documentElement.dataset.profile = (game.preset || "balanced").toLowerCase();
     const icon = document.getElementById("detail-game-icon");
     const name = document.getElementById("detail-game-name");
     const p = document.getElementById("detail-game-pkg");
-    if (icon) icon.textContent = (game.name || "?").trim().charAt(0).toUpperCase();
-    if (icon) icon.classList.remove("has-art");
-    if (name) name.textContent = game.name || pkg;
-    if (p) p.textContent = pkg;
+    if (!opts || !opts.keepArt) {
+      if (icon) icon.textContent = (game.name || "?").trim().charAt(0).toUpperCase();
+      if (icon) icon.classList.remove("has-art");
+    }
+    if (name) name.textContent = game.name || game.pkg;
+    if (p) p.textContent = game.pkg;
     const bbrBtn = document.getElementById("btn-detail-bbr");
     const bbrDesc = document.getElementById("bbr-status-desc");
     const isBbr = !!game.auto_bbr;
@@ -2442,6 +2487,13 @@
     document.querySelectorAll(".detail-preset").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.preset === (game.preset || "").toLowerCase());
     });
+  }
+
+  function openGameDetail(pkg) {
+    const game = (allGames || []).find((g) => g.pkg === pkg);
+    if (!game) return;
+    selectedGamePkg = pkg;
+    paintGameDetailHeader(game);
     if (gamesListView) gamesListView.classList.add("hidden");
     if (addGameModal) addGameModal.classList.add("hidden");
     if (gameDetailView) gameDetailView.classList.remove("hidden");
@@ -2468,66 +2520,108 @@
     setExportsExpanded(!exportsExpanded);
   });
 
+  // Simpan hasil set_game_profile dari respons daemon tanpa reload halaman penuh.
+  async function updateDetailProfile(pkg, preset, autoBbr) {
+    if (!pkg) return false;
+    const res = await sendSocketCmd(`set_game_profile ${pkg} ${preset} ${autoBbr ? "1" : "0"}`);
+    if (!cmdSucceeded(res)) {
+      showToast("Profil gagal disimpan: " + cmdErrorMessage(res));
+      return false;
+    }
+    const data = parseCmdResult(res);
+    if (data && Array.isArray(data.games)) {
+      allGames = data.games;
+      if (gamesContainer) renderGamesList(allGames);
+    } else {
+      const g = (allGames || []).find((x) => x.pkg === pkg);
+      if (g) {
+        g.preset = preset;
+        g.auto_bbr = !!autoBbr;
+      }
+    }
+    if (selectedGamePkg === pkg) {
+      const game = (allGames || []).find((x) => x.pkg === pkg);
+      if (game) paintGameDetailHeader(game, { keepArt: true });
+    }
+    return true;
+  }
+
+  function setDetailBusy(busy) {
+    document.querySelectorAll(".detail-preset, #btn-detail-bbr").forEach((btn) => {
+      if (btn.dataset.baseDisabled === undefined) {
+        btn.dataset.baseDisabled = btn.disabled ? "1" : "0";
+      }
+      btn.disabled = busy || btn.dataset.baseDisabled === "1";
+    });
+  }
+
   document.querySelectorAll(".detail-preset").forEach((btn) => {
     btn.addEventListener("click", async () => {
       if (!selectedGamePkg) return;
+      const pkg = selectedGamePkg;
       const preset = btn.dataset.preset.toUpperCase();
-      document.documentElement.dataset.profile = preset.toLowerCase();
-      const game = (allGames || []).find((g) => g.pkg === selectedGamePkg);
-      const bbr = game?.auto_bbr ? "1" : "0";
-      const res = await sendSocketCmd(`set_game_profile ${selectedGamePkg} ${preset} ${bbr}`);
-      try {
-        const data = JSON.parse(res);
-        if (data.games) allGames = data.games;
-      } catch (e) {}
-      await loadGames();
-      openGameDetail(selectedGamePkg);
+      const game = (allGames || []).find((g) => g.pkg === pkg);
+      setDetailBusy(true);
+      await updateDetailProfile(pkg, preset, !!(game && game.auto_bbr));
+      setDetailBusy(false);
     });
   });
 
   document.getElementById("btn-detail-bbr")?.addEventListener("click", async () => {
     if (!selectedGamePkg) return;
-    const game = (allGames || []).find((g) => g.pkg === selectedGamePkg);
+    const pkg = selectedGamePkg;
+    const game = (allGames || []).find((g) => g.pkg === pkg);
     if (!game) return;
     const preset = (game.preset || "BALANCED").toUpperCase();
-    const newBbr = game.auto_bbr ? "0" : "1";
-    const res = await sendSocketCmd(`set_game_profile ${selectedGamePkg} ${preset} ${newBbr}`);
-    try {
-      const data = JSON.parse(res);
-      if (data.games) allGames = data.games;
-    } catch (e) {}
-    await loadGames();
-    openGameDetail(selectedGamePkg);
+    setDetailBusy(true);
+    await updateDetailProfile(pkg, preset, !game.auto_bbr);
+    setDetailBusy(false);
   });
 
   document.querySelectorAll(".detail-scale").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      if (!selectedGamePkg || !renderStatus?.supported) return;
+      if (!selectedGamePkg || renderScaleLoading || !renderStatus?.supported) return;
+      const pkg = selectedGamePkg;
       const mode = btn.dataset.scale;
-      btn.disabled = true;
-      const raw = await sendSocketCmd(`set_render_scale ${selectedGamePkg} ${mode}`);
-      btn.disabled = false;
-      try {
-        const j = JSON.parse(raw);
-        if (j.status === "ok" && j.render) renderStatus = j.render;
-      } catch (e) {}
-      paintRenderScale(selectedGamePkg);
+      const group = document.getElementById("detail-scale-group");
+      group?.querySelectorAll(".detail-scale").forEach((b) => (b.disabled = true));
+      renderScaleLoading = true;
+      const raw = await sendSocketCmd(`set_render_scale ${pkg} ${mode}`);
+      renderScaleLoading = false;
+      const j = parseCmdResult(raw);
+      const ok = !!(j && String(j.status || "").toLowerCase() === "ok");
+      if (ok && j.render) {
+        renderStatus = j.render;
+      } else if (pkg === selectedGamePkg) {
+        showToast("Render scale gagal: " + cmdErrorMessage(raw));
+      }
+      if (pkg === selectedGamePkg) paintRenderScale(pkg);
     });
   });
 
   document.getElementById("btn-detail-launch")?.addEventListener("click", async (e) => {
     if (!selectedGamePkg) return;
     const btn = e.currentTarget;
-    const game = (allGames || []).find((g) => g.pkg === selectedGamePkg);
+    const pkg = selectedGamePkg;
+    const game = (allGames || []).find((g) => g.pkg === pkg);
     const preset = (game?.preset || "BALANCED").toUpperCase();
     btn.disabled = true;
     btn.textContent = "APPLYING...";
-    const res = await sendSocketCmd(`apply_preset ${preset}`);
-    let state = "fail";
-    try { const data = JSON.parse(res); state = data.status || "fail"; } catch (err) {}
-    if (state === "ok") btn.textContent = "✓ PROFILE APPLIED";
-    else if (state === "idle") btn.textContent = "✓ SAVED FOR NEXT LAUNCH";
-    else btn.textContent = "✕ APPLY FAILED";
+    // Kirim pkg eksplisit: daemon memakai preset game ini, bukan game foreground.
+    const res = await sendSocketCmd(`apply_preset ${preset} ${pkg}`);
+    const j = parseCmdResult(res);
+    const state = (j && String(j.status || "").toLowerCase()) || "fail";
+    const gameName = game?.name || pkg;
+    if (state === "ok") {
+      btn.textContent = "✓ PROFILE APPLIED";
+      showToast(`Profil ${preset} diterapkan ke ${gameName}.`);
+    } else if (state === "saved" || state === "idle") {
+      btn.textContent = "✓ SAVED FOR NEXT LAUNCH";
+      showToast(`Profil ${preset} disimpan; berlaku saat ${gameName} diluncurkan.`);
+    } else {
+      btn.textContent = "✕ APPLY FAILED";
+      showToast("Apply gagal: " + cmdErrorMessage(res));
+    }
     setTimeout(() => {
       btn.disabled = false;
       btn.textContent = "Apply Profile";
@@ -2774,27 +2868,52 @@
   }
   if (btnQuickBypass) {
     btnQuickBypass.addEventListener("click", async () => {
-      bypassActive = !bypassActive;
+      const target = !bypassActive;
+      btnQuickBypass.disabled = true;
+      const res = await sendSocketCmd(`set_bypass_charge ${target ? 1 : 0}`);
+      btnQuickBypass.disabled = false;
+      if (!cmdSucceeded(res)) {
+        renderBypassState();
+        showToast("Bypass gagal: " + cmdErrorMessage(res));
+        return;
+      }
+      const j = parseCmdResult(res);
+      bypassActive = j && typeof j.bypass === "boolean" ? j.bypass : target;
       renderBypassState();
-      await sendSocketCmd(`set_bypass_charge ${bypassActive ? 1 : 0}`);
     });
   }
 
   let dndActive = true;
   if (btnQuickDnd) {
     btnQuickDnd.addEventListener("click", async () => {
-      dndActive = !dndActive;
+      const target = !dndActive;
+      btnQuickDnd.disabled = true;
+      const res = await sendSocketCmd(`set_heads_up ${target ? 0 : 1}`);
+      btnQuickDnd.disabled = false;
+      if (!cmdSucceeded(res)) {
+        renderDndState();
+        showToast("DND gagal: " + cmdErrorMessage(res));
+        return;
+      }
+      const j = parseCmdResult(res);
+      dndActive = j && j.heads_up != null ? String(j.heads_up) === "0" : target;
       renderDndState();
-      await sendSocketCmd(`set_heads_up ${dndActive ? 0 : 1}`);
     });
   }
 
   if (btnQuickGosWeb) {
     btnQuickGosWeb.addEventListener("click", async () => {
       const targetDisable = !btnQuickGosWeb.classList.contains("active");
+      btnQuickGosWeb.disabled = true;
+      const res = await sendSocketCmd(targetDisable ? "gos_disable" : "gos_restore");
+      btnQuickGosWeb.disabled = false;
+      if (!cmdSucceeded(res)) {
+        showToast("GOS gagal: " + cmdErrorMessage(res));
+        refreshGosStatus();
+        return;
+      }
       btnQuickGosWeb.classList.toggle("active", targetDisable);
       if (lblQuickGosWeb) lblQuickGosWeb.textContent = targetDisable ? "GOS KILLED" : "GOS BYPASS";
-      await sendSocketCmd(targetDisable ? "gos_disable" : "gos_restore");
       setTimeout(refreshGosStatus, 300);
     });
   }
@@ -2836,24 +2955,42 @@
     });
   }
 
+  let presetBusy = false;
   if (presetSegmentBtns && presetSegmentBtns.length) {
     presetSegmentBtns.forEach(btn => {
       btn.addEventListener("click", async () => {
         const targetPreset = btn.getAttribute("data-preset");
+        const prevBtn = document.querySelector(".preset-segment-btn.active");
+        const prevPreset = (prevBtn?.getAttribute("data-preset") || "BALANCED").toUpperCase();
+        if (presetBusy || targetPreset === prevPreset) return;
+        presetBusy = true;
+        presetSegmentBtns.forEach(b => (b.disabled = true));
         paintPresetSegments(targetPreset);
         if (heroPresetTag) heroPresetTag.textContent = targetPreset;
+        let ok = false;
+        let errMsg = "";
         if (currentForegroundPkg) {
-          await sendSocketCmd(`set_game_profile ${currentForegroundPkg} ${targetPreset}`);
+          const res = await sendSocketCmd(`set_game_profile ${currentForegroundPkg} ${targetPreset}`);
+          ok = cmdSucceeded(res);
+          errMsg = cmdErrorMessage(res);
         } else {
           // Tanpa game di depan: simpan sebagai preset global (persisten, dibaca lagi saat app dibuka).
           const mode = PRESET_MODE[targetPreset];
           if (mode) {
             const res = await sendSocketCmd(`set_global_preset ${mode}`);
-            if (typeof res === "string" && res.includes('"status":"ok"')) {
-              globalPreset = targetPreset;
-            }
+            ok = cmdSucceeded(res);
+            errMsg = cmdErrorMessage(res);
           }
         }
+        if (ok) {
+          if (!currentForegroundPkg) globalPreset = targetPreset;
+        } else {
+          paintPresetSegments(prevPreset);
+          if (heroPresetTag) heroPresetTag.textContent = prevPreset;
+          showToast("Preset gagal: " + errMsg);
+        }
+        presetBusy = false;
+        presetSegmentBtns.forEach(b => (b.disabled = false));
       });
     });
   }
@@ -3348,9 +3485,12 @@
   btnRestore?.addEventListener("click", async () => {
     if (!confirm("Restore all GPU, CPU and network settings to stock?")) return;
     if (!confirm("This cancels every active tuning profile. Continue?")) return;
+    btnRestore.disabled = true;
     btnRestore.textContent = "RESTORING...";
-    await sendSocketCmd("restore_all");
-    setTimeout(() => (btnRestore.textContent = "RESTORE ALL STOCK"), 1500);
+    const res = await sendSocketCmd("restore_all");
+    btnRestore.disabled = false;
+    btnRestore.textContent = "RESTORE ALL STOCK";
+    showToast(cmdSucceeded(res) ? "Semua setelan dikembalikan ke stock." : "Restore gagal: " + cmdErrorMessage(res));
   });
 
   // Action: Session controls
@@ -3358,11 +3498,12 @@
     if (!confirm("End this session, wake every app and restore stock clocks?")) return;
     btnSessionEnd.disabled = true;
     btnSessionEnd.textContent = "RESTORING...";
-    await sendSocketCmd("session_end");
+    const res = await sendSocketCmd("session_end");
     await refreshSessionReport();
     await refreshSleepSettings();
     btnSessionEnd.textContent = "End session & restore";
     btnSessionEnd.disabled = false;
+    if (!cmdSucceeded(res)) showToast("Gagal mengakhiri sesi: " + cmdErrorMessage(res));
   });
 
   btnSessionExport?.addEventListener("click", async () => {
@@ -3391,28 +3532,34 @@
 
   btnSessionWake?.addEventListener("click", async () => {
     btnSessionWake.disabled = true;
-    await sendSocketCmd("wake_apps");
+    const res = await sendSocketCmd("wake_apps");
     await refreshSleepSettings();
     await refreshSessionReport();
     btnSessionWake.disabled = false;
+    if (!cmdSucceeded(res)) showToast("Wake apps gagal: " + cmdErrorMessage(res));
   });
 
   btnSleepToggle?.addEventListener("click", async () => {
     const next = !sleepEnabled;
     btnSleepToggle.disabled = true;
-    await sendSocketCmd(`set_sleep_enabled ${next ? 1 : 0}`);
+    const res = await sendSocketCmd(`set_sleep_enabled ${next ? 1 : 0}`);
     await refreshSleepSettings();
     btnSleepToggle.disabled = false;
+    if (!cmdSucceeded(res)) showToast("Gagal mengubah sleep: " + cmdErrorMessage(res));
   });
 
   btnSleepSave?.addEventListener("click", async () => {
     const value = (sleepWhitelistInput?.value || "").trim();
     btnSleepSave.disabled = true;
-    await sendSocketCmd(`set_sleep_whitelist ${value}`);
+    const res = await sendSocketCmd(`set_sleep_whitelist ${value}`);
     await refreshSleepSettings();
+    btnSleepSave.disabled = false;
+    if (!cmdSucceeded(res)) {
+      showToast("Gagal menyimpan whitelist: " + cmdErrorMessage(res));
+      return;
+    }
     btnSleepSave.textContent = "Saved";
     setTimeout(() => (btnSleepSave.textContent = "Save whitelist"), 1200);
-    btnSleepSave.disabled = false;
   });
 
   refreshSleepSettings();
@@ -3447,15 +3594,21 @@
   }
   btnGosDisable?.addEventListener("click", async () => {
     if (!confirm("Disable Samsung Game Optimizing Service?")) return;
+    btnGosDisable.disabled = true;
     btnGosDisable.textContent = "DISABLING...";
-    await sendSocketCmd("gos_disable");
+    const res = await sendSocketCmd("gos_disable");
+    btnGosDisable.disabled = false;
     btnGosDisable.textContent = "DISABLE GOS";
+    if (!cmdSucceeded(res)) showToast("GOS gagal: " + cmdErrorMessage(res));
     refreshGosStatus();
   });
   btnGosRestore?.addEventListener("click", async () => {
+    btnGosRestore.disabled = true;
     btnGosRestore.textContent = "RESTORING...";
-    await sendSocketCmd("gos_restore");
+    const res = await sendSocketCmd("gos_restore");
+    btnGosRestore.disabled = false;
     btnGosRestore.textContent = "RESTORE GOS";
+    if (!cmdSucceeded(res)) showToast("GOS gagal: " + cmdErrorMessage(res));
     refreshGosStatus();
   });
   refreshGosStatus();

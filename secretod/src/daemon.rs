@@ -524,17 +524,28 @@ impl AutoDaemon {
                     base_warn_min, target
                 ));
             }
+            // The WARN ceilings must be the throttled ones, not the GAME
+            // ceilings: keep-alive re-applies only when a knob drifted, and a
+            // drifted governor/min used to drag the full-power GPU and big-core
+            // ceilings back up while the SoC was still hot. warn_boost already
+            // owns the per-preset WARN ceilings.
+            let (gpu_max, cpu0_max, cpu4_max) = if self.state == DaemonState::Warn {
+                let warn = warn_boost(prof, th.fps_floor);
+                (warn.gpu_max, warn.cpu0_max, warn.cpu4_max)
+            } else {
+                (prof.gpu_max, prof.cpu0_max, prof.cpu4_max)
+            };
             let boost = BoostProfile {
                 name: "KEEP".to_string(),
                 gpu_gov: prof.gpu_gov.clone(),
                 gpu_min: target,
-                gpu_max: prof.gpu_max,
+                gpu_max,
                 cpu0_gov: prof.cpu0_gov.clone(),
                 cpu4_gov: prof.cpu4_gov.clone(),
                 cpu0_min: prof.cpu0_min,
                 cpu4_min: prof.cpu4_min,
-                cpu0_max: prof.cpu0_max,
-                cpu4_max: prof.cpu4_max,
+                cpu0_max,
+                cpu4_max,
             };
             if let Some(rep) = apply_profile_if_drifted(&boost) {
                 if !rep.success {

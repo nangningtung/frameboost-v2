@@ -1,4 +1,4 @@
-# Secreto Space 0.1.7 (Samsung Galaxy A50)
+# Secreto Space 0.1.9 (Samsung Galaxy A50)
 
 > **Catatan:** UI aktif adalah WebUI di `module-src/webroot` (dibundel ke
 > `hud-app/`). UI native lama (`manager/`) dan eksperimen HUD Zygisk
@@ -48,7 +48,9 @@ This module is device locked on purpose. `customize.sh` aborts the install and
   `wm size`, journaled, and always reset on exit, reboot or uninstall. Native by default.
 - **Capability probe**: the System tab shows what the ROM really supports (GSI or One UI,
   GOS, sleep primitive, `wm size`, cpuset, root, SELinux) instead of pretending.
-- **Four tabs**: Games, Session, Policy, System.
+- **Four tabs**: Games, Session, Policy, System, with a compact dark console layout.
+- **Quick Settings tile**: one tap toggles/shows the HUD status and opens the console.
+- **Render scale defaults**: `BALANCED` starts at 720p; per-game overrides still win.
 - **Wide thermal hysteresis**: warn 87C, recover 82C, critical 92C, plus a latched
   gradient forecast (80C in, 77C out, capped at 95C) that logs only on entry.
 - **Native foreground detection**: probes the `getFocusedRootTaskInfo` transaction
@@ -100,7 +102,7 @@ powershell -ExecutionPolicy Bypass -File .\build-hud-apk.ps1
 python make-zip.py
 ```
 
-Install `SecretoSpace-v0.1.7-A50.zip` through KernelSU or Magisk Manager.
+Install `SecretoSpace-v0.1.9-A50.zip` through KernelSU or Magisk Manager.
 `deploy-device.ps1` is faster for day-to-day updates and needs root ADB (`su`).
 The ZIP name and the APK version are read from `module-src/module.prop`, so a
 release bump is a one-file edit.

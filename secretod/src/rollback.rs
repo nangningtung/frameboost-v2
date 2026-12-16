@@ -1,6 +1,23 @@
 use crate::snapshot::StockSnapshot;
 use crate::sysfs::{write_max, write_verified};
 
+/// `settings put` with a real exit-status check: `run_cmd` only returns stdout,
+/// so a failed write used to disappear without a trace.
+fn put_setting(key: &str, value: &str) -> Result<(), String> {
+    let out = std::process::Command::new("settings")
+        .args(["put", "system", key, value])
+        .output();
+    match out {
+        Ok(o) if o.status.success() => Ok(()),
+        Ok(o) => Err(format!(
+            "settings put {} failed: {}",
+            key,
+            String::from_utf8_lossy(&o.stderr).trim()
+        )),
+        Err(e) => Err(format!("settings put {}: {}", key, e)),
+    }
+}
+
 /// Restores all device knobs to saved stock snapshot values.
 /// Returns Ok(()) if every knob was successfully reverted,
 /// or Err with list of failed knobs.
@@ -77,15 +94,33 @@ pub fn restore_from_snapshot(snap: &StockSnapshot) -> Result<(), Vec<String>> {
 
     // 7. Restore network CC if modified
     if !snap.net_cc.is_empty() {
-        let _ = write_verified("/proc/sys/net/ipv4/tcp_congestion_control", &snap.net_cc);
+        if let Err(e) = write_verified("/proc/sys/net/ipv4/tcp_congestion_control", &snap.net_cc) {
+            errors.push(e);
+        }
+    }
+    // 7b. TCP fastopen / tw_reuse are captured in the snapshot but were never
+    // restored, so an interrupted session left them tuned forever.
+    if !snap.net_fastopen.is_empty() {
+        if let Err(e) = write_verified("/proc/sys/net/ipv4/tcp_fastopen", &snap.net_fastopen) {
+            errors.push(e);
+        }
+    }
+    if !snap.net_tw_reuse.is_empty() {
+        if let Err(e) = write_verified("/proc/sys/net/ipv4/tcp_tw_reuse", &snap.net_tw_reuse) {
+            errors.push(e);
+        }
     }
 
     // 6. Restore VM anti-stutter (swappiness & vfs_cache_pressure)
     if !snap.vm_swappiness.is_empty() {
-        let _ = write_verified("/proc/sys/vm/swappiness", &snap.vm_swappiness);
+        if let Err(e) = write_verified("/proc/sys/vm/swappiness", &snap.vm_swappiness) {
+            errors.push(e);
+        }
     }
     if !snap.vm_vfs_cache_pressure.is_empty() {
-        let _ = write_verified("/proc/sys/vm/vfs_cache_pressure", &snap.vm_vfs_cache_pressure);
+        if let Err(e) = write_verified("/proc/sys/vm/vfs_cache_pressure", &snap.vm_vfs_cache_pressure) {
+            errors.push(e);
+        }
     }
 
     // 7. Restore Gaming DND & Brightness Mode. Both live in Settings.System;
@@ -96,31 +131,34 @@ pub fn restore_from_snapshot(snap: &StockSnapshot) -> Result<(), Vec<String>> {
         "0" | "1" => Some(snap.heads_up_enabled.as_str()),
         _ => None,
     };
-    let _ = crate::sysfs::run_cmd(
-        "settings",
-        &[
-            "put",
-            "system",
-            "heads_up_notifications_enabled",
-            heads.unwrap_or("1"),
-        ],
-    );
+    if let Err(e) = put_setting(
+        "heads_up_notifications_enabled",
+        heads.unwrap_or("1"),
+    ) {
+        errors.push(e);
+    }
     let bright = match snap.screen_brightness_mode.as_str() {
         "0" | "1" | "2" | "3" => Some(snap.screen_brightness_mode.as_str()),
         _ => None,
     };
-    let _ = crate::sysfs::run_cmd(
-        "settings",
-        &[
-            "put",
-            "system",
-            "screen_brightness_mode",
-            bright.unwrap_or("0"),
-        ],
-    );
+    if let Err(e) = put_setting("screen_brightness_mode", bright.unwrap_or("0")) {
+        errors.push(e);
+    }
 
-    // 8. Restore battery charging
-    let _ = std::fs::write("/sys/class/power_supply/battery/charging_enabled", "1");
+    // 8. Battery charging. The daemon never changes `charging_enabled`; only
+    //    the user's bypass-charge toggle does. Forcing it back to "1" here
+    //    silently cancelled a bypass the user enabled mid-session, so leave
+    //    the node alone when it is already disabled and only re-enable it when
+    //    a snapshot from an older build recorded charging as on.
+    let charging = crate::sysfs::read_file("/sys/class/power_supply/battery/charging_enabled");
+    if charging.trim() != "0" {
+        if let Err(e) = crate::sysfs::write_verified(
+            "/sys/class/power_supply/battery/charging_enabled",
+            "1",
+        ) {
+            errors.push(e);
+        }
+    }
 
     if errors.is_empty() {
         Ok(())

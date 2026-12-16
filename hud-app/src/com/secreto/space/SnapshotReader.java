@@ -7,6 +7,7 @@ import java.io.FileReader;
 
 public class SnapshotReader {
     private static final String SNAPSHOT_PATH = "/data/local/tmp/secreto-snapshot.json";
+    private static final long SNAPSHOT_MAX_AGE_MS = 3000L;
 
     public static class SnapshotData {
         public String daemonState = "IDLE";
@@ -29,6 +30,7 @@ public class SnapshotReader {
         public double battPowerW = 0.0;
         public boolean battBypass = false;
         public boolean gosDisabled = false;
+        public boolean headsUpBlocked = false;
         public boolean hasGos = false;
         public boolean sessionActive = false;
         public long sessionElapsed = 0;
@@ -41,7 +43,11 @@ public class SnapshotReader {
     public static SnapshotData read() {
         String jsonStr = null;
         File file = new File(SNAPSHOT_PATH);
-        if (file.exists() && file.canRead()) {
+        // Reject a snapshot file the daemon stopped refreshing (crash, kill,
+        // or a wedged process): stale data used to stick on the HUD forever.
+        boolean fresh = file.exists() && file.canRead()
+                && (System.currentTimeMillis() - file.lastModified()) <= SNAPSHOT_MAX_AGE_MS;
+        if (fresh) {
             StringBuilder sb = new StringBuilder();
             try (BufferedReader reader = new BufferedReader(new FileReader(file))) {
                 String line;
@@ -68,6 +74,7 @@ public class SnapshotReader {
             data.fps = obj.optDouble("fps", 0.0);
             data.p1LowFps = obj.optDouble("p1_low_fps", 0.0);
             data.gosDisabled = obj.optBoolean("gos_disabled", false);
+            data.headsUpBlocked = obj.optBoolean("heads_up_blocked", false);
             data.hasGos = obj.optBoolean("has_gos", false);
             data.recording = obj.optBoolean("recording", false);
             data.recordPath = obj.optString("record_path", "");
