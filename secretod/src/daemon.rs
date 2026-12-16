@@ -115,6 +115,9 @@ pub struct AutoDaemon {
     /// until the controller has cooled down, released its latch and climbed
     /// back down the ladder on its own.
     esports_restored: bool,
+    /// Boot-loop journal flag: true once this daemon wrote esports.session for
+    /// the current game, even if the user switches to another preset mid-session.
+    esports_marked: bool,
     started: Instant,
 }
 
@@ -135,6 +138,7 @@ impl AutoDaemon {
             sf_check_skip: 0,
             ctrl: None,
             esports_restored: false,
+            esports_marked: false,
             started: Instant::now(),
         }
     }
@@ -147,7 +151,8 @@ impl AutoDaemon {
         // Powercfg contract: consume a pending external mode request and
         // re-apply the profile if the global override changed mid-session.
         if crate::powercfg::consume().is_some() && !self.current_game.is_empty() {
-            self.active_profile = Some(GameProfile::for_package(&self.current_game));
+            let fresh = Self::resolve_profile(&self.current_game);
+            self.set_active_profile(fresh);
             self.apply_state(self.state);
         }
 
@@ -349,6 +354,7 @@ impl AutoDaemon {
                 if smart {
                     self.ctrl = Some(Ctrl::new());
                     self.esports_restored = false;
+                    self.esports_marked = true;
                     esports::mark_session_active(&self.current_game);
                 }
             }
@@ -414,18 +420,32 @@ impl AutoDaemon {
             None => true,
         };
         if changed {
-            let was_smart = self
-                .active_profile
-                .as_ref()
-                .map(|p| p.preset == "ESPORTS")
-                .unwrap_or(false);
-            let now_smart = fresh.preset == "ESPORTS";
-            if was_smart != now_smart {
-                self.ctrl = None;
-                self.esports_restored = false;
-            }
-            self.active_profile = Some(fresh);
+            self.set_active_profile(fresh);
         }
+    }
+
+    /// Swap the active profile and keep the ESPORTS guard state consistent:
+    /// switching out of ESPORTS closes the boot-loop marker cleanly, switching
+    /// into ESPORTS mid-session arms the controller and marker.
+    fn set_active_profile(&mut self, fresh: GameProfile) {
+        let was_smart = self
+            .active_profile
+            .as_ref()
+            .map(|p| p.preset == "ESPORTS")
+            .unwrap_or(false);
+        let now_smart = fresh.preset == "ESPORTS";
+        if was_smart && !now_smart {
+            esports::clear_session_marker();
+            self.esports_marked = false;
+        } else if !was_smart && now_smart && !self.current_game.is_empty() {
+            self.esports_marked = true;
+            esports::mark_session_active(&self.current_game);
+        }
+        if was_smart != now_smart {
+            self.ctrl = if now_smart { Some(Ctrl::new()) } else { None };
+            self.esports_restored = false;
+        }
+        self.active_profile = Some(fresh);
     }
 
     /// Resolve the profile for a package, honouring the boot-loop guard: a
@@ -645,9 +665,10 @@ impl AutoDaemon {
                     .as_ref()
                     .map(|p| p.preset == "ESPORTS")
                     .unwrap_or(false);
-                if was_smart {
+                if was_smart || self.esports_marked {
                     // Clean session close: the boot-loop guard forgives it.
                     esports::clear_session_marker();
+                    self.esports_marked = false;
                 }
                 if let Some(prof) = self.active_profile.clone() {
                     if prof.auto_bbr {
