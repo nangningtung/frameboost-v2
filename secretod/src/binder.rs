@@ -348,7 +348,7 @@ pub fn try_start() -> bool {
     true
 }
 
-const POLL: Duration = Duration::from_millis(1000);
+const POLL: Duration = Duration::from_millis(250);
 
 fn focused_poller() {
     loop {

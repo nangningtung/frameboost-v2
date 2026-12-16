@@ -194,7 +194,7 @@ impl GameDetector {
         // Native Binder path: if the focused-task poller is live and the cache
         // is fresh, skip the dumpsys fork entirely. The poller refreshes the
         // cache once per second while the screen is on.
-        if let Some(pkg) = crate::binder::foreground_cached(1500) {
+        if let Some(pkg) = crate::binder::foreground_cached(700) {
             // Update the legacy FG_CACHE so the overlay IPC path benefits too.
             if let Ok(mut c) = FG_CACHE.lock() {
                 *c = Some((std::time::Instant::now(), pkg.clone()));

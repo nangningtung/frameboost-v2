@@ -208,7 +208,7 @@ public class WebAppInterface {
 
     @JavascriptInterface
     public boolean isHudRunning() {
-        return OverlayService.isRunning();
+        return OverlayService.isRunning(context);
     }
 
     @JavascriptInterface
@@ -232,7 +232,7 @@ public class WebAppInterface {
     public void setHudEnabled(boolean enable) {
         // Persist the master switch: MainActivity and BootReceiver only
         // auto-start the overlay when the user last left it enabled.
-        context.getSharedPreferences("hud_prefs", Context.MODE_PRIVATE)
+        context.getSharedPreferences("hud_master_prefs", Context.MODE_PRIVATE)
                 .edit().putBoolean("hud_master_enabled", enable).apply();
         Intent intent = new Intent(context, OverlayService.class);
         if (enable) {

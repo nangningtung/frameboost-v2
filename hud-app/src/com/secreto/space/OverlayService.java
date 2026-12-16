@@ -44,12 +44,15 @@ public class OverlayService extends Service {
 
     private static final int BUBBLE_SIZE_DP = 56;
     private static final int BUBBLE_VISIBLE_WIDTH_DP = 36;
-    private static final int HANDLE_WIDTH_DP = 40;
-    private static final int HANDLE_HEIGHT_DP = 40;
-    private static final int HANDLE_SMALL_WIDTH_DP = 14;
-    private static final int HANDLE_SMALL_HEIGHT_DP = 48;
+    private static final int HANDLE_FPS_WIDTH_DP = 44;
+    private static final int HANDLE_COMPACT_WIDTH_DP = 28;
+    private static final int HANDLE_COMPACT_HEIGHT_DP = 44;
+    private static final int EDGE_SWIPE_WIDTH_DP = 18;
+    private static final int EDGE_SWIPE_TRIGGER_DP = 26;
     private static final int EDGE_MARGIN_DP = 0;
     private static final int PANEL_MARGIN_DP = 6;
+    private static final long IDLE_FADE_DELAY_MS = 3000L;
+    private static final float IDLE_FADE_ALPHA = 0.32f;
 
     private WindowManager windowManager;
     private View overlayRoot;
@@ -58,11 +61,15 @@ public class OverlayService extends Service {
     private View bubbleContent;
     private View edgeAccent;
     private View viewSidePanel;
+    private View edgeStrip;
+    private WindowManager.LayoutParams stripParams;
+    private boolean edgeStripAttached = false;
     private View dotState;
     private View dotPanelState;
     private View panelHeader;
 
     private TextView txtBubbleFps;
+    private TextView txtBubbleChevron;
     private TextView txtPanelGame;
     private TextView txtMFps;
     private TextView txtMFpsStatus;
@@ -113,6 +120,10 @@ public class OverlayService extends Service {
 
     private boolean autoHide = true;
     private boolean fpsOverlayEnabled = true;
+    private boolean bubbleTouching = false;
+
+    // Fade the idle handle so it stays out of the way until touched.
+    private Runnable idleFadeRunnable;
 
     /**
      * Single source of truth for the overlay lifecycle.
@@ -167,6 +178,7 @@ public class OverlayService extends Service {
     private volatile long daemonFgAt = 0;
     private volatile java.util.HashSet<String> gamePkgSet = new java.util.HashSet<>();
     private volatile long gameSetFetchedAt = 0;
+    private volatile long gameSetAttemptAt = 0;
 
     // Visibility is sticky and debounced in BOTH directions. A stale one-tick
     // foreground reading must never resurrect the panel over the launcher, and
@@ -194,6 +206,34 @@ public class OverlayService extends Service {
 
     public static boolean isRunning() {
         return running;
+    }
+
+    /**
+     * Cross-process running check. The overlay lives in its own ":overlay"
+     * process so a WebView OOM in the console process can never take the
+     * in-game side panel down with it. The static flag above is only valid
+     * inside that process, so other components ask ActivityManager.
+     */
+    public static boolean isRunning(Context ctx) {
+        if (running) return true;
+        if (ctx == null) return false;
+        try {
+            android.app.ActivityManager am = (android.app.ActivityManager)
+                    ctx.getSystemService(Context.ACTIVITY_SERVICE);
+            if (am != null) {
+                java.util.List<android.app.ActivityManager.RunningServiceInfo> services =
+                        am.getRunningServices(Integer.MAX_VALUE);
+                if (services != null) {
+                    for (android.app.ActivityManager.RunningServiceInfo info : services) {
+                        if (info.service != null
+                                && OverlayService.class.getName().equals(info.service.getClassName())) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        return false;
     }
 
     @Override
@@ -227,13 +267,14 @@ public class OverlayService extends Service {
         viewBubble = overlayRoot.findViewById(R.id.view_bubble);
         bubbleSurface = overlayRoot.findViewById(R.id.bubble_surface);
         bubbleContent = overlayRoot.findViewById(R.id.bubble_content);
-        edgeAccent = overlayRoot.findViewById(R.id.edge_accent);
+        // edgeAccent / dotState views removed for a clean edge handle;
+        // their fields stay null and every use is null-guarded.
         viewSidePanel = overlayRoot.findViewById(R.id.view_sidepanel);
-        dotState = overlayRoot.findViewById(R.id.dot_state);
         dotPanelState = overlayRoot.findViewById(R.id.dot_panel_state);
         panelHeader = overlayRoot.findViewById(R.id.panel_header);
 
         txtBubbleFps = overlayRoot.findViewById(R.id.txt_bubble_fps);
+        txtBubbleChevron = overlayRoot.findViewById(R.id.txt_bubble_chevron);
         txtPanelGame = overlayRoot.findViewById(R.id.txt_panel_game);
         txtMFps = overlayRoot.findViewById(R.id.txt_m_fps);
         txtMFpsStatus = overlayRoot.findViewById(R.id.txt_m_fps_status);
@@ -279,6 +320,10 @@ public class OverlayService extends Service {
         params.gravity = Gravity.TOP | Gravity.START;
         if (savedY >= 0) params.y = savedY;
 
+        // Add the edge-swipe strip first so the handle window sits above it:
+        // taps on the visible handle must reach the bubble, while swipes
+        // elsewhere along the bezel reach the strip.
+        setupEdgeStrip(layoutType);
         windowManager.addView(overlayRoot, params);
 
         applyBubbleMode();
@@ -318,6 +363,14 @@ public class OverlayService extends Service {
 
         setupBubbleTouch();
         setupPanelActions();
+
+        idleFadeRunnable = () -> {
+            if (state == OverlayState.DOCKED && !bubbleTouching && viewBubble != null
+                    && viewBubble.getVisibility() == View.VISIBLE) {
+                viewBubble.animate().cancel();
+                viewBubble.animate().alpha(IDLE_FADE_ALPHA).setDuration(450).start();
+            }
+        };
 
         handler = main;
         ioExecutor = java.util.concurrent.Executors.newSingleThreadExecutor();
@@ -406,8 +459,14 @@ public class OverlayService extends Service {
 
     private void ensureGameSet() {
         long now = android.os.SystemClock.elapsedRealtime();
-        if (now - gameSetFetchedAt < 60_000) return;
-        gameSetFetchedAt = now;
+        String fg = daemonFgPkg;
+        boolean fgKnown = fg != null && !fg.isEmpty();
+        boolean missing = fgKnown && !gamePkgSet.contains(fg);
+        // Keep the selected-game set fresh: fast retry while empty/unknown,
+        // periodic refresh so edits in the console take effect quickly.
+        long interval = gamePkgSet.isEmpty() ? 1000L : (missing ? 1500L : 5000L);
+        if (now - gameSetAttemptAt < interval) return;
+        gameSetAttemptAt = now;
         try {
             String res = IpcClient.sendCommand("list_games");
             if (res == null || res.isEmpty()) return;
@@ -417,9 +476,134 @@ public class OverlayService extends Service {
                 String pkg = arr.getJSONObject(i).optString("pkg", "");
                 if (!pkg.isEmpty()) set.add(pkg);
             }
-            if (!set.isEmpty()) gamePkgSet = set;
+            // A valid list response (even empty) replaces the set so removing a
+            // game from the library stops the overlay there too.
+            gamePkgSet = set;
+            gameSetFetchedAt = now;
         } catch (Throwable ignored) {
         }
+    }
+
+    private void cancelIdleFade() {
+        if (handler != null) handler.removeCallbacks(idleFadeRunnable);
+        if (viewBubble != null) viewBubble.animate().cancel();
+    }
+
+    private void scheduleIdleFade() {
+        if (handler == null || idleFadeRunnable == null) return;
+        handler.removeCallbacks(idleFadeRunnable);
+        if (state == OverlayState.DOCKED) {
+            handler.postDelayed(idleFadeRunnable, IDLE_FADE_DELAY_MS);
+        }
+    }
+
+    /**
+     * Thin full-height strip on the docked bezel. A horizontal swipe inward
+     * from the screen edge opens the side panel, matching the Game Space
+     * gesture. It is hidden whenever the panel is open or the HUD is hidden,
+     * so it never blocks panel controls or non-game apps.
+     */
+    private void setupEdgeStrip(int layoutType) {
+        try {
+            edgeStrip = new View(this);
+            edgeStrip.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+            stripParams = new WindowManager.LayoutParams(
+                    dp(EDGE_SWIPE_WIDTH_DP),
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    layoutType,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                    PixelFormat.TRANSLUCENT);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                stripParams.layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+            }
+            stripParams.gravity = Gravity.TOP | Gravity.START;
+            edgeStrip.setOnTouchListener(new View.OnTouchListener() {
+                private float downX;
+                private float downY;
+                private boolean fired;
+
+                @Override
+                public boolean onTouch(View v, MotionEvent event) {
+                    switch (event.getActionMasked()) {
+                        case MotionEvent.ACTION_DOWN:
+                            downX = event.getRawX();
+                            downY = event.getRawY();
+                            fired = false;
+                            return true;
+                        case MotionEvent.ACTION_MOVE: {
+                            if (fired) return true;
+                            float dx = event.getRawX() - downX;
+                            float dy = event.getRawY() - downY;
+                            boolean inward = dockedRight
+                                    ? dx < -dp(EDGE_SWIPE_TRIGGER_DP)
+                                    : dx > dp(EDGE_SWIPE_TRIGGER_DP);
+                            if (inward && Math.abs(dx) > Math.abs(dy) * 1.2f) {
+                                fired = true;
+                                if (state == OverlayState.DOCKED) {
+                                    triggerHaptic();
+                                    openPanel();
+                                }
+                            }
+                            return true;
+                        }
+                        case MotionEvent.ACTION_UP:
+                        case MotionEvent.ACTION_CANCEL:
+                            return true;
+                    }
+                    return false;
+                }
+            });
+            edgeStrip.setVisibility(View.GONE);
+            windowManager.addView(edgeStrip, stripParams);
+            edgeStripAttached = true;
+        } catch (Throwable t) {
+            edgeStripAttached = false;
+            android.util.Log.d("SecretoOverlay", "edge strip setup failed: " + t);
+        }
+    }
+
+    private void updateEdgeStrip() {
+        if (!edgeStripAttached || edgeStrip == null || stripParams == null || windowManager == null) {
+            return;
+        }
+        try {
+            boolean show = state == OverlayState.DOCKED
+                    && overlayRoot != null
+                    && overlayRoot.getVisibility() == View.VISIBLE;
+            int w = dp(EDGE_SWIPE_WIDTH_DP);
+            int h = getScreenHeight();
+            stripParams.width = w;
+            stripParams.height = h;
+            stripParams.x = dockedRight ? Math.max(0, getScreenWidth() - w) : 0;
+            stripParams.y = 0;
+            edgeStrip.setVisibility(show ? View.VISIBLE : View.GONE);
+            windowManager.updateViewLayout(edgeStrip, stripParams);
+            if (show && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                // Android caps gesture exclusion to 200dp per edge. Spend the
+                // whole budget on a band centred vertically, where a thumb
+                // naturally swipes along the edge, instead of letting the
+                // system clamp a full-height rect to the top.
+                int band = Math.min(h, dp(198));
+                int top = Math.max(0, (h - band) / 2);
+                edgeStrip.setSystemGestureExclusionRects(
+                        java.util.Collections.singletonList(new android.graphics.Rect(0, top, w, top + band)));
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void applyGestureExclusion(final View v) {
+        if (v == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return;
+        v.post(() -> {
+            try {
+                if (v.getWidth() > 0 && v.getHeight() > 0) {
+                    v.setSystemGestureExclusionRects(java.util.Collections.singletonList(
+                            new android.graphics.Rect(0, 0, v.getWidth(), v.getHeight())));
+                }
+            } catch (Throwable ignored) {}
+        });
     }
 
     // ---------------------------------------------------------------- layout
@@ -475,14 +659,13 @@ public class OverlayService extends Service {
     }
 
     private int targetBubbleWidth() {
-        if (!fpsOverlayEnabled) return dp(HANDLE_SMALL_WIDTH_DP);
-        // 44dp is the minimum comfortable tap target; the visual weight comes
-        // from the slim rail and the type scale, not from a smaller window.
-        return dp(44);
+        // OFF mode is a compact chevron tab; FPS modes keep a 44dp window
+        // with a 36dp visible readout.
+        return fpsOverlayEnabled ? dp(HANDLE_FPS_WIDTH_DP) : dp(HANDLE_COMPACT_WIDTH_DP);
     }
 
     private int targetBubbleHeight() {
-        if (!fpsOverlayEnabled) return dp(HANDLE_SMALL_HEIGHT_DP);
+        if (!fpsOverlayEnabled) return dp(HANDLE_COMPACT_HEIGHT_DP);
         if ("FULL".equals(hudType)) return dp(54);
         if ("DETAIL".equals(hudType)) return dp(48);
         return dp(44);
@@ -526,15 +709,14 @@ public class OverlayService extends Service {
             edgeAccent.setLayoutParams(rlp);
         }
         if (bubbleContent != null) {
-            if (fpsOverlayEnabled) {
-                bubbleContent.setPaddingRelative(
-                        dockedRight ? dp(6) : dp(3), 0,
-                        dockedRight ? dp(3) : dp(6), 0);
-            } else {
-                // OFF mode: keep the grip centered in the narrow handle.
-                bubbleContent.setPaddingRelative(dp(3), 0, dp(3), 0);
-            }
+            // Symmetric padding keeps the stacked readout visually centered.
+            int pad = fpsOverlayEnabled ? dp(3) : dp(2);
+            bubbleContent.setPaddingRelative(pad, 0, pad, 0);
         }
+        if (txtBubbleChevron != null) {
+            txtBubbleChevron.setText(dockedRight ? "\u2039" : "\u203A");
+        }
+        updateEdgeStrip();
     }
 
     private int panelWidth() {
@@ -568,6 +750,7 @@ public class OverlayService extends Service {
         params.x = dockedX(bubbleWidth());
         updateLayout();
         savePosition();
+        scheduleIdleFade();
     }
 
     /** Convenience predicate kept for readability at call sites. */
@@ -585,6 +768,10 @@ public class OverlayService extends Service {
         android.util.Log.d("SecretoOverlay",
                 state + " -> " + next);
         state = next;
+        if (next != OverlayState.DOCKED && handler != null) {
+            handler.removeCallbacks(idleFadeRunnable);
+        }
+        updateEdgeStrip();
     }
 
     /** Collapse the panel without animation, e.g. when the game closes. */
@@ -598,12 +785,22 @@ public class OverlayService extends Service {
         viewSidePanel.setTranslationX(0f);
         viewSidePanel.setVisibility(View.GONE);
         restorePanelSize();
+        // openPanel() fades the bubble to alpha 0 before hiding it. Restore
+        // visibility AND alpha, otherwise the handle stays transparent on the
+        // next game launch and the side panel can no longer be opened.
+        viewBubble.animate().cancel();
         viewBubble.setVisibility(View.VISIBLE);
+        viewBubble.setAlpha(1f);
+        viewBubble.setScaleX(1f);
+        viewBubble.setScaleY(1f);
         if (yAutoCentered) centerBubbleY();
         else if (bubbleY >= 0) params.y = bubbleY;
         clampY();
         bubbleY = params.y;
+        params.x = dockedX(bubbleWidth());
         updateLayout();
+        updateEdgeStrip();
+        scheduleIdleFade();
     }
 
     /**
@@ -669,6 +866,7 @@ public class OverlayService extends Service {
                 // the game closed; that was a 1-frame HIDDEN -> DOCKED flash.
                 if (state != OverlayState.HIDDEN) enterState(OverlayState.DOCKED);
                 savePosition();
+                scheduleIdleFade();
             }
         });
         snapAnimator.start();
@@ -756,6 +954,7 @@ public class OverlayService extends Service {
                 clampY();
                 params.x = dockedX(bubbleWidth());
                 updateLayout();
+                scheduleIdleFade();
             });
         } catch (Exception ignored) {}
     }
@@ -782,6 +981,8 @@ public class OverlayService extends Service {
                         downTime = System.currentTimeMillis();
                         isDrag = false;
                         touchMoved = false;
+                        bubbleTouching = true;
+                        cancelIdleFade();
                         viewBubble.setAlpha(0.72f);
                         viewBubble.setScaleX(0.95f);
                         viewBubble.setScaleY(0.95f);
@@ -798,6 +999,7 @@ public class OverlayService extends Service {
                             enterState(OverlayState.DRAGGING);
                         }
                         if (isDrag) {
+                            viewBubble.setAlpha(1.0f);
                             yAutoCentered = false;
                             int usable = usableWidth();
                             int bw = bubbleWidth();
@@ -811,6 +1013,7 @@ public class OverlayService extends Service {
                     }
 
                     case MotionEvent.ACTION_UP: {
+                        bubbleTouching = false;
                         viewBubble.setAlpha(1.0f);
                         viewBubble.setScaleX(1.0f);
                         viewBubble.setScaleY(1.0f);
@@ -854,11 +1057,13 @@ public class OverlayService extends Service {
 
     private void openPanel() {
         if (isPanelOpen()) return;
+        bubbleTouching = false;
+        cancelIdleFade();
         enterState(OverlayState.PANEL_OPEN);
         bubbleY = params.y;
         triggerHaptic();
 
-        viewBubble.setVisibility(View.GONE);
+        viewSidePanel.animate().cancel();
         viewSidePanel.setVisibility(View.VISIBLE);
         viewSidePanel.setAlpha(0f);
         viewSidePanel.setScaleX(0.96f);
@@ -866,7 +1071,18 @@ public class OverlayService extends Service {
         viewSidePanel.setTranslationX(dockedRight ? dp(28) : -dp(28));
         viewSidePanel.setPivotY(0f);
 
+        // Quick panel ala ruang game: handle jadi pemicu panel, fade halus tanpa garis/pemisah.
+        viewBubble.animate().cancel();
+        viewBubble.setAlpha(1f);
+        viewBubble.animate().alpha(0f).setDuration(80).withEndAction(() -> {
+            // Always restore alpha to 1 while GONE; the next show must not
+            // inherit alpha 0 and turn the handle invisible.
+            viewBubble.setAlpha(1f);
+            viewBubble.setVisibility(isPanelOpen() ? View.GONE : View.VISIBLE);
+        }).start();
+
         viewSidePanel.post(() -> {
+            if (!isPanelOpen()) return;
             int pw = viewSidePanel.getWidth();
             int ph = viewSidePanel.getHeight();
             int maxAllowedH = usableHeight() - dp(PANEL_MARGIN_DP * 2);
@@ -893,12 +1109,13 @@ public class OverlayService extends Service {
             params.y = clampPanelY(ph);
             updateLayout();
 
+            viewSidePanel.animate().cancel();
             viewSidePanel.animate()
                     .alpha(1f)
                     .scaleX(1f)
                     .scaleY(1f)
                     .translationX(0f)
-                    .setDuration(210)
+                    .setDuration(140)
                     .setInterpolator(new android.view.animation.DecelerateInterpolator())
                     .start();
         });
@@ -908,19 +1125,36 @@ public class OverlayService extends Service {
         if (!isPanelOpen()) return;
         triggerHaptic();
         enterState(OverlayState.DOCKED);
+        viewSidePanel.animate().cancel();
 
         viewSidePanel.animate()
                 .alpha(0f)
                 .scaleX(0.97f)
                 .scaleY(0.97f)
                 .translationX(dockedRight ? dp(28) : -dp(28))
-                .setDuration(150)
+                .setDuration(110)
                 .setInterpolator(new android.view.animation.AccelerateInterpolator())
                 .withEndAction(() -> {
                     viewSidePanel.setVisibility(View.GONE);
                     restorePanelSize();
+                    viewBubble.animate().cancel();
+                    viewBubble.setAlpha(1f);
+                    viewBubble.setScaleX(1f);
+                    viewBubble.setScaleY(1f);
+                    if (state == OverlayState.HIDDEN) {
+                        viewBubble.setVisibility(View.GONE);
+                        updateEdgeStrip();
+                        return;
+                    }
+                    if (state == OverlayState.PANEL_OPEN) return;
                     viewBubble.setVisibility(View.VISIBLE);
-                    viewBubble.post(OverlayService.this::placeBubble);
+                    placeBubble();
+                    updateEdgeStrip();
+                    scheduleIdleFade();
+                    // Re-anchor once the compact/FPS layout has been measured.
+                    viewBubble.post(() -> {
+                        if (state == OverlayState.DOCKED) placeBubble();
+                    });
                 })
                 .start();
     }
@@ -1300,9 +1534,7 @@ public class OverlayService extends Service {
 
         if (bubbleSurface != null) {
             FrameLayout.LayoutParams slp = (FrameLayout.LayoutParams) bubbleSurface.getLayoutParams();
-            slp.width = fpsOverlayEnabled
-                    ? dp(BUBBLE_VISIBLE_WIDTH_DP)
-                    : FrameLayout.LayoutParams.MATCH_PARENT;
+            slp.width = fpsOverlayEnabled ? dp(BUBBLE_VISIBLE_WIDTH_DP) : FrameLayout.LayoutParams.MATCH_PARENT;
             slp.height = FrameLayout.LayoutParams.MATCH_PARENT;
             bubbleSurface.setLayoutParams(slp);
         }
@@ -1345,6 +1577,13 @@ public class OverlayService extends Service {
         }
         if (txtBubbleFps != null) {
             txtBubbleFps.setVisibility(fpsOverlayEnabled ? View.VISIBLE : View.GONE);
+        }
+        if (txtBubbleChevron != null) {
+            // Chevron keeps the plain handle from looking empty; it points into
+            // the screen so the pull-in direction is obvious. When the FPS rail
+            // is showing, the numbers replace it to avoid clutter.
+            txtBubbleChevron.setVisibility(fpsOverlayEnabled ? View.GONE : View.VISIBLE);
+            txtBubbleChevron.setText(dockedRight ? "\u2039" : "\u203A");
         }
         if (edgeAccent != null) {
             edgeAccent.setVisibility(fpsOverlayEnabled ? View.VISIBLE : View.GONE);
@@ -1425,37 +1664,29 @@ public class OverlayService extends Service {
         }
 
         if (autoHide) {
-            // The daemon keeps the session alive while the console is in the
-            // foreground on purpose ("console counts as part of the session"),
-            // so its is_game/session flag alone is NOT a safe hide signal: when
-            // a game process dies the snapshot can still say is_game=true for
-            // a few seconds. Trust the fresh Binder foreground instead:
-            //   - fg known & not a game  -> away (hide)
-            //   - fg known & a game      -> in game
-            //   - fg stale/unknown       -> fall back to the snapshot, but with
-            //     the debounce below so one stale tick cannot flash the panel.
+            // The overlay is only allowed over a game that is both in the
+            // Secreto Space library and the real, fresh foreground package.
+            // Snapshot is_game is intentionally NOT a show signal: the daemon
+            // keeps a session alive briefly after a game loses focus, and
+            // falling back to it made the panel pop over other apps.
             boolean fgFresh = !daemonFgPkg.isEmpty()
-                    && (android.os.SystemClock.elapsedRealtime() - daemonFgAt) < 2000L;
-            boolean away;
-            if (fgFresh) {
-                away = !gamePkgSet.contains(daemonFgPkg);
-            } else {
-                away = !data.isGame;
-            }
-
-            if (away) {
+                    && (android.os.SystemClock.elapsedRealtime() - daemonFgAt) < 1500L;
+            boolean selectedGame = fgFresh && gamePkgSet.contains(daemonFgPkg);
+            if (!selectedGame) {
                 awayConfirm++;
                 gameConfirm = 0;
-                // A fresh Binder answer is authoritative: hide on the first
-                // confirmed away tick. Only the stale-snapshot fallback is
-                // debounced, so a single late reading cannot flash the HUD.
+                // A fresh fg answer is authoritative: hide on the first tick.
+                // Only an unknown/stale fg is debounced briefly, and it never
+                // causes the overlay to be shown.
                 if (fgFresh || awayConfirm >= AWAY_TICKS) {
                     if (state != OverlayState.HIDDEN) {
                         android.util.Log.d("SecretoOverlay",
-                                "instant hide (fg=" + daemonFgPkg + ", fresh=" + fgFresh + ")");
+                                "hide (fg=" + daemonFgPkg + ", fresh=" + fgFresh
+                                        + ", selected=" + selectedGame + ")");
                         resetPanel();
                         enterState(OverlayState.HIDDEN);
                         overlayRoot.setVisibility(View.GONE);
+                        updateEdgeStrip();
                     }
                 }
                 return;
@@ -1463,13 +1694,25 @@ public class OverlayService extends Service {
             awayConfirm = 0;
             gameConfirm++;
             // Do not re-show until the game has been confirmed for a few ticks.
-            // This kills the HIDDEN -> DOCKED flicker seen right after exit.
             if (state == OverlayState.HIDDEN && gameConfirm < GAME_TICKS) {
                 return;
             }
         }
-        if (state == OverlayState.HIDDEN) enterState(OverlayState.DOCKED);
+        boolean justShown = state == OverlayState.HIDDEN;
+        if (justShown) enterState(OverlayState.DOCKED);
         overlayRoot.setVisibility(View.VISIBLE);
+        if (justShown) {
+            // Self-heal a handle that might have been left transparent by an
+            // interrupted panel animation before this tick.
+            viewBubble.animate().cancel();
+            viewBubble.setVisibility(View.VISIBLE);
+            viewBubble.setAlpha(1f);
+            viewBubble.setScaleX(1f);
+            viewBubble.setScaleY(1f);
+            viewSidePanel.setVisibility(View.GONE);
+            scheduleIdleFade();
+        }
+        updateEdgeStrip();
 
         // Thermal status dot on bubble (and panel header uses the same drawable).
         int dotColor;
@@ -1517,15 +1760,15 @@ public class OverlayService extends Service {
 
         if ("DETAIL".equals(hudType)) {
             sb.append("\n");
-            appendSpan(sb, temp, tempColor, 0.78f);
+            appendSpan(sb, temp, tempColor, 0.82f);
             size = 12f;
             lastBubbleText = fps + "\n" + temp;
         } else if ("FULL".equals(hudType)) {
             String gpu = data.gpuClockMhz > 0 ? (data.gpuClockMhz + "M") : "--";
             sb.append("\n");
-            appendSpan(sb, temp, tempColor, 0.8f);
+            appendSpan(sb, temp, tempColor, 0.82f);
             sb.append("\n");
-            appendSpan(sb, gpu, 0xFF8798AC, 0.72f);
+            appendSpan(sb, gpu, 0xFF8798AC, 0.82f);
             size = 10.5f;
             lastBubbleText = fps + "\n" + temp + "\n" + gpu;
         } else {
@@ -1748,6 +1991,7 @@ public class OverlayService extends Service {
                 clampY();
             }
             updateLayout();
+            updateEdgeStrip();
             savePosition();
         });
     }
@@ -1758,6 +2002,9 @@ public class OverlayService extends Service {
         running = false;
         if (handler != null && updateRunnable != null) {
             handler.removeCallbacks(updateRunnable);
+        }
+        if (handler != null) {
+            handler.removeCallbacks(idleFadeRunnable);
         }
         if (teleHandler != null) {
             teleHandler.removeCallbacks(telemetryTick);
@@ -1772,6 +2019,12 @@ public class OverlayService extends Service {
             try {
                 windowManager.removeView(overlayRoot);
             } catch (Exception ignored) {}
+        }
+        if (edgeStrip != null && windowManager != null && edgeStripAttached) {
+            try {
+                windowManager.removeView(edgeStrip);
+            } catch (Exception ignored) {}
+            edgeStripAttached = false;
         }
     }
 }

@@ -72,9 +72,8 @@ public class MainActivity extends Activity {
 
         // Auto-start HUD background service if overlay permission already granted
         if (Settings.canDrawOverlays(this)
-                && getSharedPreferences("hud_prefs", MODE_PRIVATE)
-                        .getBoolean("hud_master_enabled", true)) {
-            if (!OverlayService.isRunning()) {
+                && isHudMasterEnabled()) {
+            if (!OverlayService.isRunning(this)) {
                 Intent hudIntent = new Intent(this, OverlayService.class);
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     startForegroundService(hudIntent);
@@ -91,6 +90,51 @@ public class MainActivity extends Activity {
                 p.waitFor();
             } catch (Exception ignored) {}
         }).start();
+    }
+
+    private boolean isHudMasterEnabled() {
+        // Master switch lives in its own prefs file because OverlayService now
+        // runs in a separate :overlay process; writing the shared hud_prefs
+        // file from both processes could drop the other process's keys.
+        return getSharedPreferences("hud_master_prefs", MODE_PRIVATE)
+                .getBoolean("hud_master_enabled",
+                        getSharedPreferences("hud_prefs", MODE_PRIVATE)
+                                .getBoolean("hud_master_enabled", true));
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (webView != null) {
+            webView.onResume();
+            webView.resumeTimers();
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        // Freeze the console WebView while a game is in front: it is the
+        // biggest memory consumer in the app and LMK pressure during games
+        // used to kill the whole process.
+        if (webView != null) {
+            webView.onPause();
+            webView.pauseTimers();
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (webView != null) {
+            try {
+                webView.stopLoading();
+                webView.removeJavascriptInterface("_nativeBridge");
+                webView.setWebViewClient(new WebViewClient());
+                webView.destroy();
+            } catch (Throwable ignored) {}
+            webView = null;
+        }
+        super.onDestroy();
     }
 
     @Override

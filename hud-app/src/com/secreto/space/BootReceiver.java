@@ -11,8 +11,10 @@ public class BootReceiver extends BroadcastReceiver {
     public void onReceive(Context context, Intent intent) {
         if (Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) {
             if (Settings.canDrawOverlays(context)
-                    && context.getSharedPreferences("hud_prefs", Context.MODE_PRIVATE)
-                            .getBoolean("hud_master_enabled", true)) {
+                    && context.getSharedPreferences("hud_master_prefs", Context.MODE_PRIVATE)
+                            .getBoolean("hud_master_enabled",
+                                    context.getSharedPreferences("hud_prefs", Context.MODE_PRIVATE)
+                                            .getBoolean("hud_master_enabled", true))) {
                 Intent serviceIntent = new Intent(context, OverlayService.class);
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     context.startForegroundService(serviceIntent);
