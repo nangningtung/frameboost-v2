@@ -64,8 +64,19 @@ VFS=$(json_str vm_vfs_cache_pressure)
 HEADS=$(json_str heads_up_enabled); [ -n "$HEADS" ]   || HEADS=1
 BRIGHT=$(json_str screen_brightness_mode); [ -n "$BRIGHT" ] || BRIGHT=0
 
+# Only enable charging if the daemon owns the current bypass. A manual bypass
+# belongs to the user and must survive module removal, matching bypass.rs.
+if [ -f "$DATA/bypass_owned" ]; then
+    printf '1\n' > /sys/class/power_supply/battery/charging_enabled 2>/dev/null || true
+    rm -f "$DATA/bypass_owned"
+fi
+
 # Undo an experimental render scale; the journal is safe to drop here, the
 # actual `wm size reset` is deferred with the other service calls below.
+WM_JOURNAL_PRESENT=0
+if [ -f "$DATA/wm_size.journal" ]; then
+    WM_JOURNAL_PRESENT=1
+fi
 rm -f "$DATA/wm_size.journal"
 
 w /sys/kernel/gpu/gpu_governor "$GPU_GOV"
@@ -80,7 +91,6 @@ w /sys/devices/system/cpu/cpu4/cpufreq/scaling_governor "$C4_GOV"
 w /proc/sys/net/ipv4/tcp_congestion_control "$NET_CC"
 w /proc/sys/vm/swappiness "$SWP"
 w /proc/sys/vm/vfs_cache_pressure "$VFS"
-printf '1\n' > /sys/class/power_supply/battery/charging_enabled 2>/dev/null || true
 
 # 4. Service-dependent cleanup goes into a one-shot script under service.d.
 #    KernelSU runs uninstall.sh during post-fs-data, before the settings, window
@@ -99,12 +109,37 @@ mkdir -p /data/adb/service.d 2>/dev/null
     echo '    sleep 2'
     echo '    i=$((i + 1))'
     echo 'done'
-    echo 'wm size reset >/dev/null 2>&1 || true'
+    if [ "$WM_JOURNAL_PRESENT" = "1" ]; then
+        echo 'wm size reset >/dev/null 2>&1 || true'
+    fi
+    # Embed the wake commands now: $DATA may be deleted at the end of this
+    # uninstall, long before the deferred script can run after boot. Reject
+    # malformed journal lines and shell metacharacters instead of generating a
+    # script that could execute injected text.
     if [ -f "$DATA/sleeping.list" ]; then
-        while read -r pkg mode; do
-            if [ -n "$pkg" ]; then
-                echo "cmd appops set '$pkg' RUN_IN_BACKGROUND '${mode:-default}' >/dev/null 2>&1 || true"
-            fi
+        while read -r pkg mode || [ -n "$pkg" ]; do
+            pkg=${pkg%$'\r'}
+            mode=${mode%$'\r'}
+            [ -n "$mode" ] || mode=default
+            case "$pkg" in
+                *[!A-Za-z0-9_.]*) continue ;;
+            esac
+            case "$pkg" in
+                .*|*..*|*.) continue ;;
+            esac
+            first=${pkg%%.*}
+            last=${pkg##*.}
+            case "$first" in
+                ''|*[!A-Za-z]*) continue ;;
+            esac
+            case "$last" in
+                ''|*[!A-Za-z0-9]*) continue ;;
+            esac
+            case "$mode" in
+                allow|default|ignore|deny|foreground) ;;
+                *) continue ;;
+            esac
+            echo "cmd appops set '$pkg' RUN_IN_BACKGROUND '$mode' >/dev/null 2>&1 || true"
         done < "$DATA/sleeping.list"
     fi
     # Heads-up lives in the system namespace. Writing it to global left the
@@ -119,8 +154,17 @@ if [ "$(getprop sys.boot_completed)" = "1" ]; then
     timeout 40 sh "$CLEANUP" >/dev/null 2>&1 || true
 fi
 
-# 5. Remove the files the daemon created outside its own data directory.
-rm -f /data/powercfg.sh
+# 5. Remove only the powercfg wrapper we installed. If the original script was
+#    backed up, restore it first; never delete a foreign /data/powercfg.sh.
+POWERCFG=/data/powercfg.sh
+POWERCFG_BAK=/data/powercfg.secreto.bak
+if [ -f "$POWERCFG_BAK" ]; then
+    cp -f "$POWERCFG_BAK" "$POWERCFG" 2>/dev/null || true
+    chmod 755 "$POWERCFG" 2>/dev/null || true
+    rm -f "$POWERCFG_BAK"
+elif [ -f "$POWERCFG" ] && grep -q 'Secreto Space' "$POWERCFG" 2>/dev/null; then
+    rm -f "$POWERCFG"
+fi
 rm -f "$DATA/cur_powermode.txt"
 rm -f /data/local/tmp/secreto.sock
 rm -f /data/local/tmp/secreto-snapshot.json

@@ -53,11 +53,11 @@ public class OverlayService extends Service {
     private static final int PANEL_MARGIN_DP = 6;
     private static final long IDLE_FADE_DELAY_MS = 3000L;
     private static final float IDLE_FADE_ALPHA = 0.32f;
-    // When the overlay is hidden (not over a game) the daemon does not need
-    // fresh snapshot data every tick. Slow the poll to ≥1000 ms, keep only
-    // the cheap fg probe so a game launch is still detected, and skip the
-    // snapshot file read + HUD render while the launcher or another app is
-    // in foreground. Return to 200 ms as soon as the overlay is shown again.
+    // While auto-hide has the overlay HIDDEN we still need a cheap fg probe so a
+    // game launch is detected, but can poll slowly (~1000 ms) and skip the
+    // snapshot read/render over non-game apps. Manual mode (autoHide=false)
+    // never skips the applyHudData path. A hidden fg hit switches the NEXT tick
+    // to the 200 ms visible cadence so the HUD appears without a 1 s lag.
     private static final long HIDDEN_TICK_INTERVAL_MS = 1000L;
     private static final long VISIBLE_TICK_INTERVAL_MS = 200L;
 
@@ -177,10 +177,10 @@ public class OverlayService extends Service {
     private String lastBubbleText = "";
     private SnapshotReader.SnapshotData lastData;
 
-    // Instant foreground detection (community GameSpace pattern): the overlay
-    // asks the daemon for the fresh foreground package every ~400 ms, the
-    // same source the session engine uses, so the panel can never disagree
-    // with the daemon. Preset and session keep their own debounce there.
+    // Instant foreground detection (community GameSpace pattern): ask the
+    // daemon for the fresh foreground package every ~200 ms while visible
+    // (1000 ms while auto-hidden), the same source the session engine uses,
+    // so the panel can never disagree with the daemon.
     private volatile String daemonFgPkg = "";
     private volatile long daemonFgAt = 0;
     private volatile java.util.HashSet<String> gamePkgSet = new java.util.HashSet<>();
@@ -191,9 +191,18 @@ public class OverlayService extends Service {
     // foreground reading must never resurrect the panel over the launcher, and
     // a 1-tick Activity gap inside a game must never hide it mid-match.
     private static final int AWAY_TICKS = 3;   // ~600 ms before hiding
-    private static final int GAME_TICKS = 2;   // ~400 ms before showing again
+    private static final int GAME_TICKS = 1;   // show on the first confirmed game tick (~200 ms)
     private int awayConfirm = 0;
     private int gameConfirm = 0;
+    // True for one tick after a hidden fg hit so the next tick uses the fast
+    // VISIBLE cadence instead of waiting out the 1000 ms hidden interval.
+    private volatile boolean fastNextTick = false;
+
+    // Sequence/disable guards for rapid DND/bypass/GOS toggles: a stale IPC
+    // reply must never overwrite a newer user choice.
+    private int dndToggleSeq = 0;
+    private int bypassToggleSeq = 0;
+    private int gosToggleSeq = 0;
     private String lastMFps = "";
     private String lastMFpsStatus = "";
     private String lastMGpu = "";
@@ -411,23 +420,21 @@ public class OverlayService extends Service {
         @Override
         public void run() {
             if (!running) return;
-            // While the overlay is hidden (launcher / another app) there is
-            // nothing to draw, so poll slowly instead of opening the socket
-            // five times a second. Visible states keep the 200 ms cadence.
+            // Hidden auto-hide polls at 1000 ms; visible/manual mode uses
+            // 200 ms. A hidden fg hit fast-tracks the NEXT tick to 200 ms.
             final boolean hidden = state == OverlayState.HIDDEN;
-            final long tickMs = hidden ? HIDDEN_TICK_INTERVAL_MS : VISIBLE_TICK_INTERVAL_MS;
+            final long tickMs = (!hidden || fastNextTick)
+                    ? VISIBLE_TICK_INTERVAL_MS : HIDDEN_TICK_INTERVAL_MS;
             if (!teleChecking) {
                 teleChecking = true;
                 SnapshotReader.SnapshotData data = null;
                 try {
                     ensureGameSet();
-                    // Every tick (~200 ms), ask the daemon for the fresh
-                    // package. On some ROMs UsageStats events flush late, so
-                    // this is the authoritative correction (same source the
-                    // session engine uses; ROR does the same with dumpsys).
+                    // Every tick, ask the daemon for the fresh package with a
+                    // short timeout: a wedged daemon must not stall telemetry.
                     recStatusTick++;
                     if (isPanelOpen() && recStatusTick % 5 == 0) {
-                        String st = IpcClient.sendCommand("record_status");
+                        String st = IpcClient.sendFastCommand("record_status");
                         if (st != null) {
                             try {
                                 org.json.JSONObject j = new org.json.JSONObject(st);
@@ -448,10 +455,10 @@ public class OverlayService extends Service {
                         }
                     }
                     // Always probe fg: it is the only authoritative signal for
-                    // showing/hiding the HUD. While hidden it runs at the slow
-                    // 1000 ms cadence; the snapshot read + render below are
-                    // skipped unless the foreground is a selected game.
-                    String res = IpcClient.sendCommand("fg");
+                    // showing/hiding the HUD. While auto-hidden it runs at the
+                    // slow 1000 ms cadence; snapshot read + render are skipped
+                    // only while autoHide=true and no game is in foreground.
+                    String res = IpcClient.sendFastCommand("fg");
                     if (res != null) {
                         String pkg = new org.json.JSONObject(res).optString("pkg", "");
                         daemonFgAt = android.os.SystemClock.elapsedRealtime();
@@ -464,7 +471,10 @@ public class OverlayService extends Service {
                     boolean fgIsGame = !daemonFgPkg.isEmpty()
                             && fgAge < (hidden ? 2500L : 1500L)
                             && gamePkgSet.contains(daemonFgPkg);
-                    if (!hidden || fgIsGame) {
+                    if (fgIsGame && hidden) fastNextTick = true;
+                    // Manual mode (autoHide=false) always reads the snapshot:
+                    // never skip the applyHudData path just because we are hidden.
+                    if (!autoHide || !hidden || fgIsGame) {
                         data = SnapshotReader.read();
                     }
                 } catch (Throwable t) {
@@ -473,13 +483,12 @@ public class OverlayService extends Service {
                     teleChecking = false;
                 }
                 final SnapshotReader.SnapshotData d = data;
-                final boolean skipRender = hidden && d == null;
+                final boolean skipRender = autoHide && hidden && d == null;
                 handler.post(() -> {
                     try {
                         if (skipRender) {
-                            // Hidden on a non-game app: nothing to draw. Still
-                            // enforce GONE so a stale handle cannot linger
-                            // (e.g. after a service restart).
+                            // Auto-hidden on a non-game app: nothing to draw.
+                            // Enforce GONE so a stale handle cannot linger.
                             if (state == OverlayState.HIDDEN && overlayRoot != null
                                     && overlayRoot.getVisibility() != View.GONE) {
                                 resetPanel();
@@ -494,8 +503,15 @@ public class OverlayService extends Service {
                     }
                 });
             }
+            // Schedule the next tick from the current state: a hidden fg hit
+            // fast-tracks the very next tick to 200 ms instead of waiting the
+            // rest of the 1000 ms hidden interval.
+            final boolean fast = fastNextTick;
+            fastNextTick = false;
+            final long nextMs = (!hidden || fast || state != OverlayState.HIDDEN)
+                    ? VISIBLE_TICK_INTERVAL_MS : HIDDEN_TICK_INTERVAL_MS;
             // Unconditional repost: no exception or hiccup can break the chain.
-            teleHandler.postDelayed(this, tickMs);
+            teleHandler.postDelayed(this, nextMs);
         }
     };
 
@@ -510,7 +526,7 @@ public class OverlayService extends Service {
         if (now - gameSetAttemptAt < interval) return;
         gameSetAttemptAt = now;
         try {
-            String res = IpcClient.sendCommand("list_games");
+            String res = IpcClient.sendFastCommand("list_games");
             if (res == null || res.isEmpty()) return;
             org.json.JSONArray arr = new org.json.JSONArray(res);
             java.util.HashSet<String> set = new java.util.HashSet<>();
@@ -1298,18 +1314,20 @@ public class OverlayService extends Service {
                 triggerHaptic();
                 if (actionExecutor == null) return;
                 final boolean next = !dndEnabled;
+                final int seq = ++dndToggleSeq;
                 actionExecutor.execute(() -> {
-                    String res = IpcClient.sendCommand("set_heads_up " + (next ? "0" : "1"));
-                    boolean ok = res != null && res.contains("\"status\":\"ok\"");
+                    String res = IpcClient.sendFastCommand("set_heads_up " + (next ? "0" : "1"));
+                    boolean ok = parseStatusOk(res);
                     if (handler == null) return;
                     handler.post(() -> {
+                        // A newer tap superseded this reply: ignore it entirely.
+                        if (seq != dndToggleSeq) return;
                         if (ok) {
                             dndEnabled = next;
                             getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                                     .edit().putBoolean("gaming_dnd", dndEnabled).apply();
                             updateDndButton();
                         } else {
-                            dndEnabled = !next;
                             updateDndButton();
                             android.widget.Toast.makeText(this, "Gagal mengubah mode DND", android.widget.Toast.LENGTH_SHORT).show();
                         }
@@ -1323,16 +1341,17 @@ public class OverlayService extends Service {
                 triggerHaptic();
                 if (actionExecutor == null) return;
                 final boolean next = !bypassEnabled;
+                final int seq = ++bypassToggleSeq;
                 actionExecutor.execute(() -> {
-                    String res = IpcClient.sendCommand("set_bypass_charge " + (next ? "1" : "0"));
-                    boolean ok = res != null && res.contains("\"status\":\"ok\"");
+                    String res = IpcClient.sendFastCommand("set_bypass_charge " + (next ? "1" : "0"));
+                    boolean ok = parseStatusOk(res);
                     if (handler == null) return;
                     handler.post(() -> {
+                        if (seq != bypassToggleSeq) return;
                         if (ok) {
                             bypassEnabled = next;
                             updateBypassButton();
                         } else {
-                            bypassEnabled = !next;
                             updateBypassButton();
                             android.widget.Toast.makeText(this, "Gagal mengubah bypass charging", android.widget.Toast.LENGTH_SHORT).show();
                         }
@@ -1350,16 +1369,17 @@ public class OverlayService extends Service {
                 }
                 if (actionExecutor == null) return;
                 final boolean next = !gosDisabled;
+                final int seq = ++gosToggleSeq;
                 actionExecutor.execute(() -> {
-                    String res = IpcClient.sendCommand(next ? "gos_disable" : "gos_restore");
-                    boolean ok = res != null && res.contains("\"status\":\"ok\"");
+                    String res = IpcClient.sendFastCommand(next ? "gos_disable" : "gos_restore");
+                    boolean ok = parseStatusOk(res);
                     if (handler == null) return;
                     handler.post(() -> {
+                        if (seq != gosToggleSeq) return;
                         if (ok) {
                             gosDisabled = next;
                             updateGosButton();
                         } else {
-                            gosDisabled = !next;
                             updateGosButton();
                             android.widget.Toast.makeText(this, "Gagal mengubah GOS", android.widget.Toast.LENGTH_SHORT).show();
                         }
@@ -1374,6 +1394,17 @@ public class OverlayService extends Service {
 
         if (btnCaptureRecord != null) {
             btnCaptureRecord.setOnClickListener(v -> toggleRecording());
+        }
+    }
+
+    /** Parse the daemon reply as JSON instead of relying on a contains() substring. */
+    private static boolean parseStatusOk(String res) {
+        if (res == null) return false;
+        try {
+            return "ok".equalsIgnoreCase(
+                    new org.json.JSONObject(res).optString("status", ""));
+        } catch (Exception e) {
+            return false;
         }
     }
 
@@ -1472,7 +1503,7 @@ public class OverlayService extends Service {
         viewSidePanel.setVisibility(View.INVISIBLE);
         handler.postDelayed(() -> actionExecutor.execute(() -> {
             String res = IpcClient.sendCommand("screenshot");
-            boolean ok = res != null && res.contains("\"status\":\"ok\"");
+            boolean ok = parseStatusOk(res);
             String message = ok ? "Screenshot saved" : "Screenshot failed";
             try {
                 message = new org.json.JSONObject(res).optString("message", message);
@@ -1502,7 +1533,7 @@ public class OverlayService extends Service {
             String res = IpcClient.sendCommand(stopping
                     ? "record_stop"
                     : "record_start " + recordPreset);
-            boolean ok = res != null && res.contains("\"status\":\"ok\"");
+            boolean ok = parseStatusOk(res);
             String message = ok
                     ? (stopping ? "Recording saved" : "Recording started")
                     : "Recording failed";
@@ -1777,7 +1808,8 @@ public class OverlayService extends Service {
             }
             awayConfirm = 0;
             gameConfirm++;
-            // Do not re-show until the game has been confirmed for a few ticks.
+            // Show on the first confirmed in-game tick (fast-next-tick keeps
+            // the follow-up at 200 ms); stale fg hits never reach this point.
             if (state == OverlayState.HIDDEN && gameConfirm < GAME_TICKS) {
                 return;
             }
@@ -2091,6 +2123,13 @@ public class OverlayService extends Service {
     public void onDestroy() {
         super.onDestroy();
         running = false;
+        // Cancel all animators so a queued end-action cannot touch views after teardown.
+        if (snapAnimator != null) {
+            snapAnimator.cancel();
+            snapAnimator = null;
+        }
+        if (viewBubble != null) viewBubble.animate().cancel();
+        if (viewSidePanel != null) viewSidePanel.animate().cancel();
         if (handler != null && updateRunnable != null) {
             handler.removeCallbacks(updateRunnable);
         }

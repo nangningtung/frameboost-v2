@@ -35,12 +35,24 @@ fn charger_present() -> bool {
     if online_flag(AC_ONLINE) || online_flag(USB_ONLINE) {
         return true;
     }
-    matches!(
-        read_file("/sys/class/power_supply/battery/status").trim(),
-        "Charging" | "Full"
-    ) && !read_file("/sys/class/power_supply/battery/current_now")
-        .trim()
-        .is_empty()
+    let status = read_file("/sys/class/power_supply/battery/status");
+    match status.trim() {
+        "Charging" | "Full" => return true,
+        "Not charging" => {
+            // While our auto-bypass is active Samsung reports "Not charging"
+            // and current_now=0 even though the cable is plugged. Presence must
+            // come from the plug/charge type, never from current_now.
+            let ct = read_file("/sys/class/power_supply/battery/charge_type");
+            let pt = read_file("/sys/class/power_supply/battery/plug_type");
+            let present = |s: &str| {
+                let v = s.trim();
+                !v.is_empty() && v != "N/A" && v != "None" && v != "Unknown"
+            };
+            return present(&ct) || present(&pt);
+        }
+        _ => {}
+    }
+    false
 }
 
 /// The package this daemon currently holds the bypass for, if any.
@@ -118,7 +130,12 @@ pub fn release() -> bool {
         clear_owned();
         return false;
     };
-    if fs::write(CHG_ENABLED, "1").is_ok() {
+    let cur = read_file(CHG_ENABLED);
+    if cur.trim() == "1" {
+        clear_owned();
+        return true;
+    }
+    if fs::write(CHG_ENABLED, "1").is_ok() && read_file(CHG_ENABLED).trim() == "1" {
         clear_owned();
         crate::log_line(&format!("bypass: charging restored after {}", pkg));
         true

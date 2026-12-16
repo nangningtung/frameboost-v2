@@ -8,6 +8,7 @@
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -43,23 +44,40 @@ pub fn setup() {
     let mut script = String::from("#!/system/bin/sh\n");
     script.push_str(body);
     if !existing.trim().is_empty() && !ours {
-        // Preserve the previous owner of the path and chain it, so its modes
-        // keep working alongside ours.
-        if fs::write(ENTRY_BACKUP, &existing).is_ok() {
-            let _ = fs::set_permissions(ENTRY_BACKUP, fs::Permissions::from_mode(0o755));
+        // Preserve the previous owner of the path exactly once, then chain it
+        // with quoting so its modes keep working alongside ours.
+        if !Path::new(ENTRY_BACKUP).exists() {
+            if fs::write(ENTRY_BACKUP, &existing).is_ok() {
+                let _ = fs::set_permissions(ENTRY_BACKUP, fs::Permissions::from_mode(0o755));
+            } else {
+                log_line("powercfg: could not back up existing /data/powercfg.sh; leaving it untouched");
+                return;
+            }
         }
         script.push_str(&format!(
-            "\n# Chained script that owned this path before Secreto Space.\n[ -x {0} ] && {0} \"$@\"\n",
+            "\n# Chained script that owned this path before Secreto Space.\n[ -x '{0}' ] && '{0}' \"$@\"\n",
             ENTRY_BACKUP
         ));
         log_line("powercfg: existing /data/powercfg.sh preserved and chained");
+    } else if Path::new(ENTRY_BACKUP).exists() {
+        script.push_str(&format!(
+            "\n# Chained script that owned this path before Secreto Space.\n[ -x '{0}' ] && '{0}' \"$@\"\n",
+            ENTRY_BACKUP
+        ));
     }
 
     if fs::write(ENTRY_PATH, script).is_ok() {
         let _ = fs::set_permissions(ENTRY_PATH, fs::Permissions::from_mode(0o755));
         log_line("powercfg: entry script installed at /data/powercfg.sh");
     }
-    update_state("auto");
+    // Sync the external mode file with the persisted global override instead
+    // of always claiming "auto" after a daemon restart.
+    let mode = fs::read_to_string(GLOBAL_PRESET_PATH)
+        .map(|s| s.trim().to_lowercase())
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "auto".to_string());
+    update_state(&mode);
 }
 
 /// Map a powercfg mode to a global preset name. `None` = unknown mode;

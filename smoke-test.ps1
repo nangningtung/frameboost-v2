@@ -12,6 +12,11 @@ $adb = Join-Path $sdk "platform-tools\adb.exe"
 if (-not (Test-Path $adb)) { throw "adb not found at $adb" }
 
 $results = New-Object System.Collections.ArrayList
+function Short-Hash([string]$value) {
+    if ([string]::IsNullOrEmpty($value)) { return "<missing>" }
+    if ($value.Length -le 8) { return $value }
+    return $value.Substring(0, 8)
+}
 function Add-Result([string]$name, [bool]$ok, [string]$detail) {
     [void]$results.Add([pscustomobject]@{ Check = $name; Result = $(if ($ok) { "PASS" } else { "FAIL" }); Detail = $detail })
 }
@@ -53,7 +58,7 @@ Add-Result "module $expectVersion" $moduleOk "$moduleVersion/$moduleVersionCode"
 $pkg = & $adb -s $Serial shell dumpsys package com.secreto.space
 $apkVersion = (($pkg | Select-String "versionName=") | Select-Object -First 1).Line.Trim()
 $apkVersionCode = (($pkg | Select-String "versionCode=") | Select-Object -First 1).Line.Trim()
-$apkOk = ($apkVersion -match [regex]::Escape($expectVersionName)) -and ($apkVersionCode -match [regex]::Escape($expectVersionCode))
+$apkOk = ($apkVersion -match ('versionName=' + [regex]::Escape($expectVersionName) + '(\s|$)')) -and ($apkVersionCode -match ('versionCode=' + [regex]::Escape($expectVersionCode) + '(\s|$)'))
 Add-Result "APK versionName" $apkOk "$apkVersion $apkVersionCode"
 
 # 4b. Module payload must match the source/APK. KernelSU serves webroot from
@@ -72,7 +77,7 @@ Add-Result "module webroot in sync" ($webrootIssues.Count -eq 0) $(if ($webrootI
 $modApkHash = ((& $adb -s $Serial shell su -c "sha256sum /data/adb/modules/secreto_space/SecretoSpace.apk 2>/dev/null") -join "`n").Trim()
 $modApkHash = ($modApkHash -split "\s+")[0]
 $localApkHash = (Get-FileHash (Join-Path $PSScriptRoot "hud-app\SecretoSpace.apk") -Algorithm SHA256).Hash.ToLower()
-Add-Result "module APK in sync" ($modApkHash -eq $localApkHash) $(if ($modApkHash -eq $localApkHash) { "match" } else { "module=$($modApkHash.Substring(0,8)) local=$($localApkHash.Substring(0,8))" })
+Add-Result "module APK in sync" ($modApkHash -eq $localApkHash) $(if ($modApkHash -eq $localApkHash) { 'match' } else { 'module=' + (Short-Hash $modApkHash) + ' local=' + (Short-Hash $localApkHash) })
 
 # 4c. The daemon must run from the module directory (bin/secretod). A system/
 # payload is gone on purpose: a /system mount whose source disappears during
@@ -80,7 +85,7 @@ Add-Result "module APK in sync" ($modApkHash -eq $localApkHash) $(if ($modApkHas
 $modDaemonHash = ((& $adb -s $Serial shell su -c "sha256sum /data/adb/modules/secreto_space/bin/secretod 2>/dev/null") -join "`n").Trim()
 $modDaemonHash = ($modDaemonHash -split "\s+")[0]
 $localDaemonHash = (Get-FileHash (Join-Path $PSScriptRoot "module-src\bin\secretod") -Algorithm SHA256).Hash.ToLower()
-Add-Result "module daemon in sync" ($modDaemonHash -eq $localDaemonHash) $(if ($modDaemonHash -eq $localDaemonHash) { "match" } else { "module=$($modDaemonHash.Substring(0,8)) local=$($localDaemonHash.Substring(0,8))" })
+Add-Result "module daemon in sync" ($modDaemonHash -eq $localDaemonHash) $(if ($modDaemonHash -eq $localDaemonHash) { "match" } else { 'module=' + (Short-Hash $modDaemonHash) + ' local=' + (Short-Hash $localDaemonHash) })
 
 $systemPayload = ((& $adb -s $Serial shell su -c "[ -d /data/adb/modules/secreto_space/system ] && echo yes || echo no") -join "`n").Trim()
 Add-Result "no system payload" ($systemPayload -eq "no") ("system/=" + $systemPayload)

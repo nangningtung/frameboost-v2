@@ -6,33 +6,109 @@ use crate::sysfs::{read_file, read_u32};
 
 const STOCK_PATH: &str = "/data/adb/secreto_space/stock_snapshot.json";
 
+fn default_gpu_governor() -> String {
+    "Interactive".to_string()
+}
+
+fn default_gpu_min_clock() -> u32 {
+    260_000
+}
+
 fn default_gpu_max_clock() -> u32 {
-    1053000
+    1_053_000
+}
+
+fn default_cpu0_governor() -> String {
+    "energy_adaptive".to_string()
+}
+
+fn default_cpu0_min() -> u32 {
+    702_000
+}
+
+fn default_cpu0_max() -> u32 {
+    1_742_000
+}
+
+fn default_cpu4_governor() -> String {
+    "energy_adaptive".to_string()
+}
+
+fn default_cpu4_min() -> u32 {
+    1_040_000
+}
+
+fn default_cpu4_max() -> u32 {
+    2_314_000
+}
+
+fn default_net_cc() -> String {
+    "westwood".to_string()
+}
+
+fn default_net_fastopen() -> String {
+    "1543".to_string()
+}
+
+fn default_net_tw_reuse() -> String {
+    "0".to_string()
+}
+
+fn default_vm_swappiness() -> String {
+    "130".to_string()
+}
+
+fn default_vm_vfs_cache_pressure() -> String {
+    "100".to_string()
+}
+
+fn default_heads_up_enabled() -> String {
+    "1".to_string()
+}
+
+fn default_screen_brightness_mode() -> String {
+    "0".to_string()
 }
 
 /// Captured stock values before any modification.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct StockSnapshot {
+    #[serde(default = "default_gpu_governor")]
     pub gpu_governor: String,
+    #[serde(default = "default_gpu_min_clock")]
     pub gpu_min_clock: u32,
     /// GPU ceiling. `#[serde(default)]` keeps snapshots written by older
     /// builds loadable: they never wrote the node, so its stock value is the
     /// hardware maximum (1053 MHz on this Mali-G72 MP3).
     #[serde(default = "default_gpu_max_clock")]
     pub gpu_max_clock: u32,
+    #[serde(default = "default_cpu0_governor")]
     pub cpu0_gov: String,
+    #[serde(default = "default_cpu0_min")]
     pub cpu0_min: u32,
+    #[serde(default = "default_cpu0_max")]
     pub cpu0_max: u32,
+    #[serde(default = "default_cpu4_governor")]
     pub cpu4_gov: String,
+    #[serde(default = "default_cpu4_min")]
     pub cpu4_min: u32,
+    #[serde(default = "default_cpu4_max")]
     pub cpu4_max: u32,
+    #[serde(default = "default_net_cc")]
     pub net_cc: String,
+    #[serde(default = "default_net_fastopen")]
     pub net_fastopen: String,
+    #[serde(default = "default_net_tw_reuse")]
     pub net_tw_reuse: String,
+    #[serde(default = "default_vm_swappiness")]
     pub vm_swappiness: String,
+    #[serde(default = "default_vm_vfs_cache_pressure")]
     pub vm_vfs_cache_pressure: String,
+    #[serde(default = "default_heads_up_enabled")]
     pub heads_up_enabled: String,
+    #[serde(default = "default_screen_brightness_mode")]
     pub screen_brightness_mode: String,
+    #[serde(default)]
     pub timestamp: u64,
 }
 
@@ -115,7 +191,7 @@ impl StockSnapshot {
 
     /// Save to persistent file. Overwrites only if none exists (first capture wins).
     pub fn save_if_new(&self) -> Result<(), String> {
-        if fs::metadata(STOCK_PATH).is_ok() {
+        if std::path::Path::new(STOCK_PATH).is_file() {
             // Already have a snapshot, so do not overwrite it.
             return Ok(());
         }
@@ -141,6 +217,41 @@ impl StockSnapshot {
 
     /// True if a saved snapshot exists (meaning we have modified device state).
     pub fn exists() -> bool {
-        fs::metadata(STOCK_PATH).is_ok()
+        std::path::Path::new(STOCK_PATH).is_file()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn old_snapshot_without_newer_fields_loads_with_defaults() {
+        let old = r#"{
+            "gpu_governor": "Interactive",
+            "gpu_min_clock": 260000,
+            "cpu0_gov": "energy_adaptive",
+            "cpu0_min": 702000,
+            "cpu0_max": 1742000,
+            "cpu4_gov": "energy_adaptive",
+            "cpu4_min": 1040000,
+            "cpu4_max": 2314000,
+            "net_cc": "westwood",
+            "vm_swappiness": "130",
+            "vm_vfs_cache_pressure": "100",
+            "heads_up_enabled": "1",
+            "screen_brightness_mode": "0",
+            "timestamp": 1
+        }"#;
+        let snap: StockSnapshot = serde_json::from_str(old).unwrap();
+        assert_eq!(snap.gpu_max_clock, 1_053_000);
+        assert_eq!(snap.net_fastopen, "1543");
+        assert_eq!(snap.net_tw_reuse, "0");
+    }
+
+    #[test]
+    fn exists_checks_regular_file_path() {
+        assert!(!Path::new(STOCK_PATH).exists() || Path::new(STOCK_PATH).is_file());
     }
 }

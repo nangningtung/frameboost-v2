@@ -30,15 +30,26 @@ OLD_DATA=/data/adb/a50_frameboost
 NEW_DATA=/data/adb/secreto_space
 mkdir -p "$NEW_DATA"
 chmod 755 "$NEW_DATA"
+OLD_DATA_OK=1
 
 if [ -d "$OLD_DATA" ]; then
     ui_print "- Migrating data from the old module"
     for f in game_profiles.json stock_snapshot.json config.sh games.list custom_games.list auto_games.list disabled_games.list; do
         if [ -f "$OLD_DATA/$f" ] && [ ! -f "$NEW_DATA/$f" ]; then
-            cp -f "$OLD_DATA/$f" "$NEW_DATA/$f"
+            if cp -f "$OLD_DATA/$f" "$NEW_DATA/$f" 2>/dev/null && { [ -s "$NEW_DATA/$f" ] || [ ! -s "$OLD_DATA/$f" ]; }; then
+                ui_print "  migrated $f"
+            else
+                rm -f "$NEW_DATA/$f"
+                ui_print "! Failed to migrate $f; keeping old data"
+                OLD_DATA_OK=0
+            fi
         fi
     done
-    rm -rf "$OLD_DATA"
+    if [ "$OLD_DATA_OK" = "1" ]; then
+        rm -rf "$OLD_DATA"
+    else
+        ui_print "! Old data left in place for manual recovery"
+    fi
 fi
 
 # Install the APK as a normal user app. The module ships no system/ payload on
@@ -49,10 +60,14 @@ fi
 # the logo, so the APK no longer goes into system/priv-app.
 if [ -f "$MODPATH/SecretoSpace.apk" ]; then
     ui_print "- Installing Secreto Space (user app)"
-    pm uninstall com.a50.frameboost.hud >/dev/null 2>&1
-    pm install -r -d -g "$MODPATH/SecretoSpace.apk" >/dev/null 2>&1
-    appops set com.secreto.space SYSTEM_ALERT_WINDOW allow >/dev/null 2>&1
-    cmd deviceidle whitelist +com.secreto.space >/dev/null 2>&1
+    pm uninstall com.a50.frameboost.hud >/dev/null 2>&1 || true
+    if pm install -r -d -g "$MODPATH/SecretoSpace.apk"; then
+        appops set com.secreto.space SYSTEM_ALERT_WINDOW allow >/dev/null 2>&1 || true
+        cmd deviceidle whitelist +com.secreto.space >/dev/null 2>&1 || true
+    else
+        ui_print "! ERROR: APK install failed (pm install returned non-zero)"
+        abort "! Secreto Space APK installation failed. Check the APK and device storage, then flash again."
+    fi
 fi
 
 # Retire the old brand: restore stock, then remove the module directory.

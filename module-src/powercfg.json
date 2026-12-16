@@ -1,8 +1,8 @@
 {
     "name": "Secreto Space",
     "author": "nangningtung",
-    "version": "0.1.7",
-    "versionCode": 1007,
+    "version": "0.1.10",
+    "versionCode": 1010,
     "features": {
         "strict": true,
         "pedestal": true
@@ -10,5 +10,5 @@
     "module": "secreto_space",
     "state": "/data/adb/modules/secreto_space/cur_powermode.txt",
     "entry": "/data/powercfg.sh",
-    "projectUrl": "https://github.com/nongtothejo/frameboost-v2"
+    "projectUrl": "https://github.com/nangningtung/frameboost-v2"
 }

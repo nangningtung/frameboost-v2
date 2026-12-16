@@ -430,7 +430,7 @@ impl AutoDaemon {
     fn sync_active_profile(&mut self) {
         let fresh = Self::resolve_profile(&self.current_game);
         let changed = match &self.active_profile {
-            Some(cur) => cur.preset != fresh.preset,
+            Some(cur) => cur.preset != fresh.preset || cur.auto_bbr != fresh.auto_bbr,
             None => true,
         };
         if changed {
@@ -442,14 +442,10 @@ impl AutoDaemon {
     /// switching out of ESPORTS closes the boot-loop marker cleanly, switching
     /// into ESPORTS mid-session arms the controller and marker.
     fn set_active_profile(&mut self, fresh: GameProfile) {
-        let was_smart = self
-            .active_profile
-            .as_ref()
-            .map(|p| p.preset == "ESPORTS")
-            .unwrap_or(false);
+        let was_smart = self.active_profile.as_ref().map(|p| p.preset == "ESPORTS").unwrap_or(false);
         let now_smart = fresh.preset == "ESPORTS";
         if was_smart && !now_smart {
-            esports::clear_session_marker();
+            esports::clear_session_marker(&self.current_game);
             self.esports_marked = false;
         } else if !was_smart && now_smart && !self.current_game.is_empty() {
             self.esports_marked = true;
@@ -487,8 +483,21 @@ impl AutoDaemon {
             return false;
         }
         let rep = apply_profile(boost);
-        crate::harmony::note_write("cpu_freq", crate::apply::GPU_MIN, &boost.gpu_min.to_string());
         rep.success
+    }
+
+    /// Keep a runtime profile change aligned with the ESPORTS restore state.
+    /// A repeated Emergency decision is idempotent at the controller level, so
+    /// this only clears `esports_restored` once the latch actually released.
+    fn reconcile_esports_state(&mut self, latched: bool, emergency_active: bool) {
+        let smart = self
+            .active_profile
+            .as_ref()
+            .map(|p| p.preset == "ESPORTS")
+            .unwrap_or(false);
+        if smart && !latched && !emergency_active {
+            self.esports_restored = false;
+        }
     }
 
     fn keepalive_apply(&self) {
@@ -628,18 +637,24 @@ impl AutoDaemon {
         if self.ctrl.is_none() {
             self.ctrl = Some(Ctrl::new());
         }
-        let (dec, lvl, latched) = match self.ctrl.as_mut() {
+        // The controller processes latch cool-down/release before the repeated
+        // emergency guard. Re-evaluate AFTER that tick so a single incident
+        // cannot hold `esports_restored` forever.
+        let (latched, emergency_active) = match self.ctrl.as_ref() {
+            Some(c) => (c.is_latched(), c.is_emergency_active()),
+            None => return,
+        };
+        self.reconcile_esports_state(latched, emergency_active);
+        let (dec, lvl, _latched, emergency_active) = match self.ctrl.as_mut() {
             Some(c) => {
                 let dec = c.decide(now_ms, &temps, ipa);
-                (dec, c.level(), c.is_latched())
+                (dec, c.level(), c.is_latched(), c.is_emergency_active())
             }
             None => return,
         };
 
         match dec {
-            Decision::Hold => {
-                let _ = latched;
-            }
+            Decision::Hold => {}
             Decision::Apply(_) => {
                 log_line(&format!(
                     "esports: rung L{} (BIG {}mC, G3D {}mC, LITTLE {}mC, IPA {})",
@@ -650,9 +665,9 @@ impl AutoDaemon {
                 let _ = self.apply_profile_gated(&boost);
             }
             Decision::Emergency(why) => {
-                // Repeat emergencies while already restored are a no-op: the
-                // latch keeps us here and the restore has already happened.
-                if !self.esports_restored {
+                // Repeating an emergency decision while already restored is a
+                // no-op: the latch keeps us here and the restore already ran.
+                if !self.esports_restored && !emergency_active {
                     self.restore_emergency(why);
                 }
             }
@@ -692,7 +707,8 @@ impl AutoDaemon {
                     .unwrap_or(false);
                 if was_smart || self.esports_marked {
                     // Clean session close: the boot-loop guard forgives it.
-                    esports::clear_session_marker();
+                    let pkg = self.current_game.clone();
+                    esports::clear_session_marker(&pkg);
                     self.esports_marked = false;
                 }
                 if let Some(prof) = self.active_profile.clone() {

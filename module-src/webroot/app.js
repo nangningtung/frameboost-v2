@@ -1,4 +1,4 @@
-// Secreto Space Console - Controller logic v0.1.7-ui28
+// Secreto Space Console - Controller logic v0.1.10-ui29
 (function () {
   "use strict";
 
@@ -336,11 +336,23 @@
         const id = ++ipcSeq;
         const callback = `window.__secretoIpc[${id}]`;
         window.__secretoIpc = window.__secretoIpc || {};
-        window.__secretoIpc[id] = (value) => {
-          delete window.__secretoIpc[id];
+        let settled = false;
+        const finish = (value) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          try { delete window.__secretoIpc[id]; } catch (e) {}
           resolve(value || null);
         };
-        window._nativeBridge.sendSocketAsync(cmd, callback);
+        window.__secretoIpc[id] = finish;
+        // A reply that never arrives must not leave the caller hanging forever.
+        const timer = setTimeout(() => finish(null), 8000);
+        try {
+          window._nativeBridge.sendSocketAsync(cmd, callback);
+        } catch (e) {
+          console.error("sendSocketAsync invoke error:", e);
+          finish(null);
+        }
       });
     }
     if (window._nativeBridge && typeof window._nativeBridge.sendSocket === "function") {
@@ -1569,19 +1581,21 @@
     if (seq !== autoBypassSeq) return;
     autoBypassLoading = false;
     const j = parseCmdResult(raw);
-    if (!j || String(j.status || "").toLowerCase() !== "ok") {
+    if (!j || String(j.status || "").toLowerCase() !== "ok"
+        || String(j.pkg || "") !== pkg || autoBypassPkg !== pkg) {
       delete autoBypassMap[pkg];
       paintAutoBypass(pkg);
       showToast("Auto-bypass gagal dimuat: " + cmdErrorMessage(raw));
       return;
     }
-    autoBypassMap[j.pkg || pkg] = !!j.auto_bypass;
+    autoBypassMap[pkg] = !!j.auto_bypass;
     if (selectedGamePkg === pkg) paintAutoBypass(pkg);
   }
 
   document.getElementById("btn-detail-autobypass")?.addEventListener("click", async () => {
     const pkg = selectedGamePkg;
     if (!pkg || autoBypassLoading) return;
+    const seq = ++autoBypassSeq;
     const next = !autoBypassMap[pkg];
     const btn = document.getElementById("btn-detail-autobypass");
     if (btn) btn.disabled = true;
@@ -1589,13 +1603,20 @@
     const j = parseCmdResult(raw);
     const ok = !!(j && String(j.status || "").toLowerCase() === "ok");
     if (btn) btn.disabled = false;
+    // A newer game/detail load or toggle superseded this reply: discard it
+    // and never paint or commit state for a package the user already left.
+    if (seq !== autoBypassSeq || autoBypassPkg !== pkg || selectedGamePkg !== pkg) {
+      if (selectedGamePkg === pkg) paintAutoBypass(pkg);
+      return;
+    }
     if (!ok) {
       paintAutoBypass(pkg);
       showToast("Auto-bypass gagal disimpan: " + cmdErrorMessage(raw));
       return;
     }
+    if (String(j.pkg || pkg) !== pkg) return;
     autoBypassMap[pkg] = j.auto_bypass !== undefined ? !!j.auto_bypass : next;
-    if (selectedGamePkg === pkg) paintAutoBypass(pkg);
+    paintAutoBypass(pkg);
     showToast(
       autoBypassMap[pkg]
         ? "Auto-bypass aktif: charging dijeda saat main & tercolok."
@@ -2117,6 +2138,16 @@
     }
   }
 
+  // Only allow safe same-origin/data art URLs; never inject arbitrary schemes.
+  function safeArtUrl(value) {
+    if (typeof value !== "string" || !value.trim()) return "";
+    const raw = value.trim();
+    if (/^(?:https?:)?\/\//i.test(raw) || /^data:image\/(?:png|jpe?g|webp|gif);base64,[a-z0-9+/=]+$/i.test(raw)) {
+      return raw;
+    }
+    return "";
+  }
+
   window.__secretoApplyGameArt = function (raw) {
     let art = null;
     try {
@@ -2126,6 +2157,8 @@
     }
     if (!art || !art.pkg) return;
     gameArtQueued[art.pkg] = false;
+    art.cover = safeArtUrl(art.cover);
+    art.icon = safeArtUrl(art.icon);
     if (!art.cover && !art.icon) {
       gameArtFailedAt[art.pkg] = Date.now();
       return;
@@ -2147,8 +2180,9 @@
     if (!art) return;
     const hue = hexToHue(art.color);
 
+    const selector = `.game-item[data-pkg="${CSS.escape(pkg)}"], .cover-card[data-pkg="${CSS.escape(pkg)}"]`;
     document
-      .querySelectorAll(`.game-item[data-pkg="${pkg}"], .cover-card[data-pkg="${pkg}"]`)
+      .querySelectorAll(selector)
       .forEach((card) => {
         if (hue !== null) card.style.setProperty("--tile-hue", hue);
 
@@ -3091,11 +3125,19 @@
   // Keep quick toggles in sync with the daemon snapshot, so a reopen
   // always reflects the real last state instead of a hardcoded default.
   function renderBypassState() {
-    if (btnQuickBypass) btnQuickBypass.classList.toggle("active", bypassActive);
+    if (btnQuickBypass) {
+      btnQuickBypass.classList.toggle("active", bypassActive);
+      btnQuickBypass.setAttribute("role", "switch");
+      btnQuickBypass.setAttribute("aria-checked", bypassActive ? "true" : "false");
+    }
     if (lblQuickBypass) lblQuickBypass.textContent = bypassActive ? "PASSTHROUGH" : "BYPASS CHG";
   }
   function renderDndState() {
-    if (btnQuickDnd) btnQuickDnd.classList.toggle("active", dndActive);
+    if (btnQuickDnd) {
+      btnQuickDnd.classList.toggle("active", dndActive);
+      btnQuickDnd.setAttribute("role", "switch");
+      btnQuickDnd.setAttribute("aria-checked", dndActive ? "true" : "false");
+    }
     if (lblQuickDnd) lblQuickDnd.textContent = dndActive ? "FOCUS DND" : "NOTIF ON";
   }
   if (btnQuickBypass) {
@@ -3145,6 +3187,8 @@
         return;
       }
       btnQuickGosWeb.classList.toggle("active", targetDisable);
+      btnQuickGosWeb.setAttribute("role", "switch");
+      btnQuickGosWeb.setAttribute("aria-checked", targetDisable ? "true" : "false");
       if (lblQuickGosWeb) lblQuickGosWeb.textContent = targetDisable ? "GOS KILLED" : "GOS BYPASS";
       setTimeout(refreshGosStatus, 300);
     });
@@ -3202,9 +3246,22 @@
         let ok = false;
         let errMsg = "";
         if (currentForegroundPkg) {
-          const res = await sendSocketCmd(`set_game_profile ${currentForegroundPkg} ${targetPreset}`);
+          // Preserve the selected game's stored BBR setting when changing its
+          // preset; omitting auto_bbr made the daemon reset it silently.
+          const game = (allGames || []).find((x) => x.pkg === currentForegroundPkg);
+          const autoBbr = !!(game && game.auto_bbr);
+          const res = await sendSocketCmd(`set_game_profile ${currentForegroundPkg} ${targetPreset} ${autoBbr ? "1" : "0"}`);
           ok = cmdSucceeded(res);
           errMsg = cmdErrorMessage(res);
+          if (ok && game) {
+            // Optimistic local cache; re-find after await so a concurrent
+            // allGames replacement (detail toggle/refresh) cannot be clobbered.
+            const live = (allGames || []).find((x) => x.pkg === currentForegroundPkg);
+            if (live) live.preset = targetPreset;
+            if (selectedGamePkg === currentForegroundPkg && live) {
+              paintGameDetailHeader(live, { keepArt: true });
+            }
+          }
         } else {
           // Tanpa game di depan: simpan sebagai preset global (persisten, dibaca lagi saat app dibuka).
           const mode = PRESET_MODE[targetPreset];
@@ -3506,9 +3563,9 @@
 
     // Color code circle
     if (pingCircleEl) {
-      if (p.avg_ms < 35) pingCircleEl.style.borderColor = "var(--accent-green)";
-      else if (p.avg_ms < 75) pingCircleEl.style.borderColor = "var(--accent-cyan)";
-      else pingCircleEl.style.borderColor = "var(--accent-red)";
+      if (p.avg_ms < 35) pingCircleEl.style.borderColor = "var(--ok)";
+      else if (p.avg_ms < 75) pingCircleEl.style.borderColor = "var(--warn)";
+      else pingCircleEl.style.borderColor = "var(--bad)";
     }
 
     if (p.samples && p.samples.length > 0) {

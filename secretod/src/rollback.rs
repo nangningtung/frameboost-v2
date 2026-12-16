@@ -1,5 +1,12 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use crate::snapshot::StockSnapshot;
 use crate::sysfs::{write_max, write_verified};
+
+/// A restore that already ran leaves no snapshot behind. Without this guard
+/// the daemon Idle transition right after `session_end` called restore_all()
+/// again and fell back to hardcoded stock, overwriting user preferences.
+static RESTORED_ONCE: AtomicBool = AtomicBool::new(false);
 
 /// `settings put` with a real exit-status check: `run_cmd` only returns stdout,
 /// so a failed write used to disappear without a trace.
@@ -193,6 +200,9 @@ pub fn restore_hardcoded_stock() -> Result<(), Vec<String>> {
 
 /// Primary restore entry point. Tries loaded snapshot first, falls back to hardcoded.
 pub fn restore_all() -> Result<String, String> {
+    if StockSnapshot::load().is_none() && RESTORED_ONCE.load(Ordering::Relaxed) {
+        return Ok("already restored to stock".to_string());
+    }
     let result = if let Some(snap) = StockSnapshot::load() {
         restore_from_snapshot(&snap)
     } else {
@@ -202,6 +212,7 @@ pub fn restore_all() -> Result<String, String> {
     match result {
         Ok(_) => {
             StockSnapshot::clear();
+            RESTORED_ONCE.store(true, Ordering::Relaxed);
             Ok("all knobs restored to stock".to_string())
         }
         Err(errs) => Err(format!("rollback errors: {}", errs.join("; "))),

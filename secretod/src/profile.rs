@@ -150,16 +150,29 @@ impl GameProfile {
 
         match serde_json::to_string_pretty(configs) {
             Ok(json) => {
-                if let Ok(mut f) = OpenOptions::new()
-                    .create(true)
-                    .write(true)
-                    .truncate(true)
-                    .open(PROFILES_CONFIG_PATH)
-                {
-                    let _ = f.write_all(json.as_bytes());
+                let tmp = format!("{}.tmp", PROFILES_CONFIG_PATH);
+                let write_res = (|| -> std::io::Result<()> {
+                    let mut f = OpenOptions::new()
+                        .create(true)
+                        .write(true)
+                        .truncate(true)
+                        .open(&tmp)?;
+                    f.write_all(json.as_bytes())?;
+                    f.sync_all()?;
                     Ok(())
-                } else {
-                    Err("Failed to open profiles file for write".into())
+                })();
+                match write_res {
+                    Ok(()) => {
+                        if let Err(e) = fs::rename(&tmp, PROFILES_CONFIG_PATH) {
+                            let _ = fs::remove_file(&tmp);
+                            return Err(format!("Failed to replace profiles file: {}", e));
+                        }
+                        Ok(())
+                    }
+                    Err(e) => {
+                        let _ = fs::remove_file(&tmp);
+                        Err(format!("Failed to write profiles file: {}", e))
+                    }
                 }
             }
             Err(e) => Err(format!("Serialization error: {}", e)),

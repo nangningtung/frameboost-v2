@@ -177,26 +177,25 @@ static PREDICTOR: Mutex<Option<Predictor>> = Mutex::new(None);
 pub fn predict_early_warn(temp_mc: u32, reactive_warn_on: u32) -> bool {
     let mut guard = PREDICTOR.lock().unwrap();
     let p = guard.get_or_insert_with(Predictor::new);
-    let Some(predicted) = p.observe(temp_mc) else {
-        // Not enough history yet. Keep the latch as-is rather than silently
-        // dropping an active early-WARN on a single gap in readings.
-        return p.warn_latched;
-    };
-    // Do not start a pre-emptive throttle while the SoC is still far below the
-    // reactive threshold; an engaged latch keeps running so its dwell and
-    // release path are unaffected.
+    let predicted = p.observe(temp_mc);
+    if let Some(value) = predicted {
+        // Always run the latch state machine on a valid sample, even when this
+        // tick is below the arm temperature or already in the reactive band.
+        // Otherwise hold_until can freeze a stale latch and a late cooling
+        // sample can flap the signal when the state later re-arms.
+        if p.update_latch(value) {
+            log_line(&format!(
+                "thermal: predict early WARN (now={}mC forecast={}mC grad={:.0}mC/s)",
+                temp_mc, value, p.gradient_ema
+            ));
+        }
+    }
     if temp_mc < PREDICT_ARM_TEMP && !p.warn_latched {
         return false;
     }
     if temp_mc >= reactive_warn_on {
         // The reactive path already covers this; no need to duplicate the log.
         return false;
-    }
-    if p.update_latch(predicted) {
-        log_line(&format!(
-            "thermal: predict early WARN (now={}mC forecast={}mC grad={:.0}mC/s)",
-            temp_mc, predicted, p.gradient_ema
-        ));
     }
     p.warn_latched
 }

@@ -1,8 +1,14 @@
 ﻿use serde::Serialize;
 use std::fs;
+use std::fs::OpenOptions;
 use std::io::{Read, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::mem::{size_of, MaybeUninit};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::io::OwnedFd;
 use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::raw::{c_int, c_void};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread;
@@ -39,6 +45,111 @@ use sysfs::{log_line, read_file, read_u32, run_cmd};
 
 const SOCK_PATH: &str = "/data/local/tmp/secreto.sock";
 const SNAPSHOT_FILE: &str = "/data/local/tmp/secreto-snapshot.json";
+const LOCK_PATH: &str = "/data/adb/secreto_space/daemon.lock";
+const APP_DATA_PATH: &str = "/data/data/com.secreto.space";
+
+// Linux/Android wire ABI for SO_PEERCRED; no extra crate is needed.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct UCred {
+    pid: i32,
+    uid: u32,
+    gid: u32,
+}
+
+const SOL_SOCKET: c_int = 1;
+const SO_PEERCRED: c_int = 17;
+
+extern "C" {
+    fn getsockopt(
+        sockfd: c_int,
+        level: c_int,
+        optname: c_int,
+        optval: *mut c_void,
+        optlen: *mut u32,
+    ) -> c_int;
+}
+
+/// Credentials recorded by the kernel when the peer called connect(). This is
+/// the only trustworthy way to distinguish the HUD app (its own uid) from a
+/// random process that happens to open the world-writable socket path.
+fn peer_uid(stream: &UnixStream) -> Option<u32> {
+    let mut cred = MaybeUninit::<UCred>::uninit();
+    let mut len = size_of::<UCred>() as u32;
+    let rc = unsafe {
+        getsockopt(
+            stream.as_raw_fd(),
+            SOL_SOCKET,
+            SO_PEERCRED,
+            cred.as_mut_ptr() as *mut c_void,
+            &mut len,
+        )
+    };
+    if rc != 0 || len < size_of::<UCred>() as u32 {
+        return None;
+    }
+    Some(unsafe { cred.assume_init() }.uid)
+}
+
+fn allowed_peer_uids() -> Vec<u32> {
+    let mut uids = vec![0];
+    if let Some(uid) = fs::metadata(APP_DATA_PATH).ok().map(|m| m.uid()) {
+        uids.push(uid);
+    } else {
+        // `stat` is the fallback for a not-yet-created data dir; only app range.
+        let raw = run_cmd("stat", &["-c", "%u", APP_DATA_PATH]);
+        if let Ok(uid) = raw.trim().parse::<u32>() {
+            if (10000..20000).contains(&uid) {
+                uids.push(uid);
+            }
+        }
+    }
+    uids
+}
+
+fn peer_allowed(uid: u32) -> bool {
+    allowed_peer_uids().contains(&uid)
+}
+
+/// Keep a process-lifetime O_EXCL lock. Returning None means another live
+/// daemon holds it. A lock whose pid is gone (or is not our process on a live
+/// Linux) is stale and can be removed; a live foreign process must stop us.
+fn acquire_instance_lock() -> Option<OwnedFd> {
+    if let Some(parent) = Path::new(LOCK_PATH).parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Some(fd) = open_lock() {
+        return Some(fd);
+    }
+
+    // O_EXCL never adopts a foreign lock: first verify the pid is not alive.
+    let owner = fs::read_to_string(LOCK_PATH).ok()?.trim().parse::<i32>().ok()?;
+    let live = owner > 0
+        && Path::new(&format!("/proc/{}", owner)).exists()
+        && fs::read_to_string(format!("/proc/{}/cmdline", owner))
+            .map(|s| s.contains("secretod"))
+            .unwrap_or(false);
+    if live {
+        return None;
+    }
+    let _ = fs::remove_file(LOCK_PATH);
+    open_lock()
+}
+
+fn open_lock() -> Option<OwnedFd> {
+    let mut fd = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o644)
+        .open(LOCK_PATH)
+        .ok()?;
+    let msg = format!("{}\n", std::process::id());
+    if fd.write_all(msg.as_bytes()).is_err() {
+        let _ = fs::remove_file(LOCK_PATH);
+        return None;
+    }
+    Some(fd.into())
+}
 
 #[derive(Serialize, Clone, Default)]
 pub struct GpuState {
@@ -514,6 +625,17 @@ fn handle_client(
     // Read the full request up to newline/EOF, capped at 16 KiB, with a 1 s
     // read timeout so a silent client cannot park a detached thread forever.
     let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(1)));
+    match peer_uid(&stream) {
+        Some(uid) if peer_allowed(uid) => {}
+        Some(uid) => {
+            log_line(&format!("ipc: rejected peer uid {}", uid));
+            return;
+        }
+        None => {
+            log_line("ipc: rejected peer (no credentials)");
+            return;
+        }
+    }
     let mut buf = Vec::with_capacity(256);
     let mut tmp = [0u8; 1024];
     loop {
@@ -659,6 +781,9 @@ fn handle_client(
         if parts.len() >= 2 {
             let pkg = parts[0];
             let preset = parts[1];
+            if !valid_pkg(pkg) {
+                r#"{"status":"error","message":"Invalid package"}"#.to_string()
+            } else {
             // Third arg is optional: without it the game's existing auto-BBR choice is kept.
             let result = match parts.get(2) {
                 Some(flag) => {
@@ -676,6 +801,7 @@ fn handle_client(
                     )
                 }
                 Err(e) => format!(r#"{{"status":"error","message":"{}"}}"#, e),
+            }
             }
         } else {
             r#"{"status":"error","message":"Invalid args. Format: set_game_profile <pkg> <preset> [auto_bbr]"}"#.to_string()
@@ -703,24 +829,48 @@ fn handle_client(
             .args(["put", "system", "heads_up_notifications_enabled", v])
             .output();
         match out {
-            Ok(_) => {
-                set_heads_up_cache(v == "0");
-                format!(r#"{{"status":"ok","heads_up":"{}"}}"#, v)
+            Ok(o) if o.status.success() => {
+                let back = std::process::Command::new("settings")
+                    .args(["get", "system", "heads_up_notifications_enabled"])
+                    .output();
+                let ok = back
+                    .ok()
+                    .filter(|b| b.status.success())
+                    .map(|b| String::from_utf8_lossy(&b.stdout).trim() == v)
+                    .unwrap_or(false);
+                if ok {
+                    set_heads_up_cache(v == "0");
+                    format!(r#"{{"status":"ok","heads_up":"{}"}}"#, v)
+                } else {
+                    r#"{"status":"error","message":"heads_up readback mismatch"}"#.to_string()
+                }
             }
+            Ok(o) => format!(
+                r#"{{"status":"error","message":"{}"}}"#,
+                String::from_utf8_lossy(&o.stderr).trim()
+            ),
             Err(e) => format!(r#"{{"status":"error","message":"{}"}}"#, e),
         }
     } else if let Some(val) = req.strip_prefix("set_bypass_charge ") {
         let v = if val.trim() == "1" || val.trim().eq_ignore_ascii_case("true") { "0" } else { "1" };
-        let res = std::fs::write("/sys/class/power_supply/battery/charging_enabled", v);
+        let node = "/sys/class/power_supply/battery/charging_enabled";
+        let res = std::fs::write(node, v);
         match res {
             Ok(_) => {
-                // A manual toggle takes ownership back from the daemon: turning
-                // charging on releases its claim; turning bypass on is the
-                // user's, so the daemon must not later flip it back.
-                if v == "1" {
-                    crate::bypass::disown();
+                // A manual toggle takes ownership back from the daemon in BOTH
+                // directions: a user-chosen bypass must never be undone by the
+                // daemon at session end, and a user turning charging back on
+                // must not leave a stale ownership marker behind.
+                crate::bypass::disown();
+                let back = read_file(node);
+                if back.trim() == v {
+                    format!(r#"{{"status":"ok","bypass":{}}}"#, v == "0")
+                } else {
+                    format!(
+                        r#"{{"status":"error","message":"charging_enabled readback mismatch (got {})"}}"#,
+                        back.trim()
+                    )
                 }
-                format!(r#"{{"status":"ok","bypass":{}}}"#, v == "0")
             }
             Err(e) => format!(r#"{{"status":"error","message":"{}"}}"#, e),
         }
@@ -793,15 +943,21 @@ fn handle_client(
                 };
                 // apply_profile captures a stock snapshot before the first
                 // write and readback-verifies every knob, so this stays on the
-                // safe path.
-                let res = crate::apply::apply_profile(&boost);
-                format!(
-                    r#"{{"status":"{}","preset":"{}","pkg":"{}","errors":{}}}"#,
-                    if res.success { "ok" } else { "fail" },
-                    prof.preset,
-                    target_pkg,
-                    serde_json::to_string(&res.errors).unwrap_or_else(|_| "[]".to_string())
-                )
+                // safe path. Respect Harmony read-only/yield policy here too.
+                if !(crate::harmony::policy_allows("gpu_freq")
+                    && crate::harmony::policy_allows("cpu_freq"))
+                {
+                    r#"{"status":"skipped","message":"Harmony mode does not allow clock writes"}"#.to_string()
+                } else {
+                    let res = crate::apply::apply_profile(&boost);
+                    format!(
+                        r#"{{"status":"{}","preset":"{}","pkg":"{}","errors":{}}}"#,
+                        if res.success { "ok" } else { "fail" },
+                        prof.preset,
+                        target_pkg,
+                        serde_json::to_string(&res.errors).unwrap_or_else(|_| "[]".to_string())
+                    )
+                }
             }
         }
     } else if req == "session_status" {
@@ -872,12 +1028,16 @@ fn handle_client(
         let mut parts = rest.split_whitespace();
         let pkg = parts.next().unwrap_or("");
         let mode = parts.next().unwrap_or("native");
-        match crate::render::set(pkg, mode) {
-            Ok(_) => format!(
-                r#"{{"status":"ok","render":{}}}"#,
-                serde_json::to_string(&crate::render::status()).unwrap_or_default()
-            ),
-            Err(e) => format!(r#"{{"status":"error","message":"{}"}}"#, e),
+        if !valid_pkg(pkg) {
+            r#"{"status":"error","message":"Invalid package"}"#.to_string()
+        } else {
+            match crate::render::set(pkg, mode) {
+                Ok(_) => format!(
+                    r#"{{"status":"ok","render":{}}}"#,
+                    serde_json::to_string(&crate::render::status()).unwrap_or_default()
+                ),
+                Err(e) => format!(r#"{{"status":"error","message":"{}"}}"#, e),
+            }
         }
     } else if req == "probe" {
         format!(
@@ -1136,6 +1296,13 @@ fn main() {
     // reset the display in the middle of a live session. Never unlink a socket
     // that still answers: that let a second daemon take over the path while the
     // first one kept running the tick loop with no client attached.
+    let _instance_lock = match acquire_instance_lock() {
+        Some(fd) => fd,
+        None => {
+            log_line("another daemon holds the instance lock, exiting");
+            return;
+        }
+    };
     let listener = match UnixListener::bind(SOCK_PATH) {
         Ok(l) => l,
         Err(_) => {

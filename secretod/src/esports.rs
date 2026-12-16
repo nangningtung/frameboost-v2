@@ -4,7 +4,7 @@
 //! module. Instead of fighting it, ESPORTS walks a 7-rung clock ladder: the
 //! hottest rung that stays below the vendor trips. Clocks never drop just
 //! because the SoC warmed up — only an emergency (sensor loss, battery/charger
-//! overheat, or 90 C core) restores stock.
+//! overheat) restores stock.
 
 use crate::apply::BoostProfile;
 use crate::sysfs::log_line;
@@ -50,7 +50,6 @@ pub const IPA_DROP: usize = 2;
 pub const IPA_REDROP_MS: u64 = 2000;
 
 // Emergency limits.
-pub const EMERGENCY_CORE: u32 = 90000;
 pub const EMERGENCY_BATTERY: u32 = 47000;
 pub const EMERGENCY_AC: u32 = 58000;
 pub const BATTERY_GUARD: u32 = 45000;
@@ -80,6 +79,10 @@ pub struct Ctrl {
     missing_ticks: u8,
     latched: bool,
     latch_cool_since: Option<u64>,
+    emergency_active: bool,
+    /// Reason for the active emergency, so repeat decisions are byte-for-byte
+    /// idempotent rather than merely suppressed by the daemon.
+    emergency_why: Option<&'static str>,
     pub ipa_events: u32,
     pub emergency_count: u32,
 }
@@ -95,6 +98,8 @@ impl Ctrl {
             missing_ticks: 0,
             latched: false,
             latch_cool_since: None,
+            emergency_active: false,
+            emergency_why: None,
             ipa_events: 0,
             emergency_count: 0,
         }
@@ -108,6 +113,18 @@ impl Ctrl {
         self.latched
     }
 
+    /// True while the emergency restore is still active. Once the latch cools
+    /// and the controller applies its first ladder rung, this clears and normal
+    /// keeps-alive/session behaviour resumes.
+    pub fn is_emergency_active(&self) -> bool {
+        self.emergency_active
+    }
+
+    /// The controller's active emergency reason, if any.
+    pub fn emergency_why(&self) -> Option<&'static str> {
+        self.emergency_why
+    }
+
     pub fn current(&self) -> Level {
         LEVELS[self.level]
     }
@@ -118,6 +135,8 @@ impl Ctrl {
             None
         } else {
             self.level = idx;
+            self.emergency_active = false;
+            self.emergency_why = None;
             Some(idx)
         }
     }
@@ -135,22 +154,21 @@ impl Ctrl {
         }
         self.missing_ticks = 0;
 
-        // 1. Emergency: a single sample is enough.
-        if t.hottest_core() >= EMERGENCY_CORE {
-            return self.emergency("suhu inti >= 90C");
-        }
-        if t.battery >= EMERGENCY_BATTERY {
-            return self.emergency("baterai >= 47C");
-        }
-        if t.ac >= EMERGENCY_AC {
-            return self.emergency("charger >= 58C");
-        }
-        if self.emergency_count >= MAX_EMERGENCIES {
-            // Too many rescues in one session: stay restored.
-            return Decision::Emergency("emergency berulang");
+        // 1. Emergency: a single sample is enough. A hot core is intentionally
+        //    not an emergency — the ladder steps down on heat as designed.
+        let emergency = if t.battery >= EMERGENCY_BATTERY {
+            Some("baterai >= 47C")
+        } else if t.ac >= EMERGENCY_AC {
+            Some("charger >= 58C")
+        } else {
+            None
+        };
+        if let Some(why) = emergency {
+            return self.emergency(why);
         }
 
-        // 2. Latch: no climb while latched; release only after 30 s cool.
+        // 2. Latch cool-down/release runs BEFORE the repeated-emergency guard,
+        //    so one long incident cannot lock ESPORTS to stock forever.
         if self.latched {
             let cool = t.big <= LATCH_COOL
                 && t.little <= LATCH_COOL
@@ -161,10 +179,22 @@ impl Ctrl {
                 if now_ms.saturating_sub(since) >= LATCH_RELEASE_MS {
                     self.latched = false;
                     self.latch_cool_since = None;
+                    self.emergency_active = false;
+                    self.emergency_why = None;
                 }
             } else {
                 self.latch_cool_since = None;
             }
+        }
+
+        if self.emergency_count >= MAX_EMERGENCIES {
+            // Too many distinct rescues in one session: stay restored. Keep the
+            // latch/emergency flags set so the daemon does not clear its restore
+            // state and re-run restore on every tick.
+            self.latched = true;
+            self.emergency_active = true;
+            self.emergency_why = Some("emergency berulang");
+            return Decision::Emergency("emergency berulang");
         }
 
         // 3. Battery guard: hot battery blocks climbing and forces L4.
@@ -238,9 +268,17 @@ impl Ctrl {
     }
 
     fn emergency(&mut self, why: &'static str) -> Decision {
+        // Counting only the entering edge keeps one long fault from exhausting
+        // the rescue budget, and replaying the same reason keeps the decision
+        // itself idempotent for callers that do not cache restore state.
+        if self.emergency_active {
+            return Decision::Emergency(self.emergency_why.unwrap_or(why));
+        }
         self.emergency_count = self.emergency_count.saturating_add(1);
+        self.emergency_why = Some(why);
         self.level = POST_EMERGENCY_LEVEL;
         self.latched = true;
+        self.emergency_active = true;
         self.latch_cool_since = None;
         self.cool_since = None;
         self.down_streak = 0;
@@ -300,13 +338,30 @@ fn now_secs() -> u64 {
 /// write; removed by `clear_session_marker` on a clean close.
 pub fn mark_session_active(pkg: &str) {
     let _ = std::fs::create_dir_all(DIR);
-    let _ = std::fs::write(SESSION_MARKER, format!("{} {}", pkg, now_secs()));
+    // Redundant timestamp makes a truncated/stale marker with at==0 invalid.
+    let now = now_secs();
+    let _ = std::fs::write(SESSION_MARKER, format!("{} {} {}", pkg, now, now));
 }
 
-/// Clean session close: forgive the boot-loop debt for this game.
-pub fn clear_session_marker() {
-    let _ = std::fs::remove_file(SESSION_MARKER);
-    let _ = std::fs::remove_file(BOOT_COUNT);
+/// Clean session close: forgive the boot-loop debt for `pkg`. If the journal
+/// belongs to a different game, keep it so that game's unclean exit is still
+/// counted on the next boot.
+pub fn clear_session_marker(pkg: &str) {
+    let marker_pkg = std::fs::read_to_string(SESSION_MARKER)
+        .ok()
+        .and_then(|raw| raw.split_whitespace().next().map(str::to_owned));
+    if marker_pkg.is_none() || marker_pkg.as_deref() == Some(pkg) {
+        let _ = std::fs::remove_file(SESSION_MARKER);
+        let _ = std::fs::remove_file(BOOT_COUNT);
+    }
+
+    let Ok(body) = std::fs::read_to_string(DEGRADED) else { return };
+    let kept: Vec<&str> = body.lines().filter(|line| line.trim() != pkg).collect();
+    let mut next = kept.join("\n");
+    if !next.is_empty() {
+        next.push('\n');
+    }
+    let _ = std::fs::write(DEGRADED, next);
 }
 
 /// True when the game was degraded by the boot-loop guard.
@@ -325,7 +380,8 @@ pub fn on_boot() -> Option<String> {
     let mut it = raw.split_whitespace();
     let pkg = it.next().unwrap_or("").to_string();
     let at: u64 = it.next().and_then(|v| v.parse().ok()).unwrap_or(0);
-    if pkg.is_empty() {
+    if pkg.is_empty() || at == 0 {
+        log_line("esports: marker waktu tidak valid, diabaikan");
         return None;
     }
 
@@ -333,11 +389,13 @@ pub fn on_boot() -> Option<String> {
     let mut pit = prev.split_whitespace();
     let prev_count: u32 = pit.next().and_then(|v| v.parse().ok()).unwrap_or(0);
     let prev_at: u64 = pit.next().and_then(|v| v.parse().ok()).unwrap_or(0);
-    let count = if prev_count > 0 && at.saturating_sub(prev_at) <= BOOT_WINDOW_SECS {
-        prev_count + 1
-    } else {
-        1
-    };
+    // Only a forward jump inside the boot window counts as a second unclean
+    // boot. A backwards clock (NTP, stale journal, duplicated write) resets.
+    let diff = at.checked_sub(prev_at);
+    let in_window = prev_count > 0
+        && prev_at > 0
+        && diff.map(|d| d <= BOOT_WINDOW_SECS).unwrap_or(false);
+    let count = if in_window { prev_count + 1 } else { 1 };
 
     if count >= 2 {
         let mut body = std::fs::read_to_string(DEGRADED).unwrap_or_default();
@@ -449,10 +507,11 @@ mod tests {
     }
 
     #[test]
-    fn emergency_on_core_battery_charger_and_sensor_loss() {
+    fn emergency_on_battery_charger_and_sensor_loss() {
         let mut t = cool();
-        t.big = 90000;
-        assert!(matches!(Ctrl::new().decide(0, &t, 0), Decision::Emergency(_)));
+        t.big = 95000;
+        t.g3d = 95000;
+        assert_eq!(Ctrl::new().decide(0, &t, 0), Decision::Hold);
 
         let mut t = cool();
         t.battery = 47000;
@@ -475,13 +534,17 @@ mod tests {
     fn emergency_moves_to_l4_latches_and_does_not_climb() {
         let mut c = Ctrl::new();
         let mut t = cool();
-        t.big = 91000;
+        t.battery = EMERGENCY_BATTERY;
         assert!(matches!(c.decide(0, &t, 0), Decision::Emergency(_)));
         assert_eq!(c.level(), POST_EMERGENCY_LEVEL);
         assert!(c.is_latched());
         assert_eq!(c.emergency_count, 1);
 
         let cool_t = cool();
+        for _ in 0..10 {
+            assert!(matches!(c.decide(0, &t, 0), Decision::Emergency(_)));
+        }
+        assert_eq!(c.emergency_count, 1, "a single incident must not exhaust the rescue budget");
         // While latched, never climb even after the 6 s band.
         let mut now = 250;
         while now < 20000 {
@@ -519,6 +582,17 @@ mod tests {
             now += 250;
         }
         assert_eq!(c.level(), 4);
+    }
+
+    #[test]
+    fn hot_core_steps_down_instead_of_emergency() {
+        let mut c = Ctrl::new();
+        let mut t = cool();
+        t.big = 91000;
+        assert_eq!(c.decide(0, &t, 0), Decision::Hold);
+        assert_eq!(c.decide(250, &t, 0), Decision::Apply(1));
+        assert_eq!(c.emergency_count, 0);
+        assert!(!c.is_latched());
     }
 
     #[test]

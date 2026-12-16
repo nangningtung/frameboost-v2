@@ -1,8 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::time::{Duration, Instant};
-use std::io::Write;
 use std::path::Path;
 
 use crate::profile::GameProfile;
@@ -138,16 +137,16 @@ impl GameDetector {
         if let Some(parent) = Path::new(path).parent() {
             let _ = fs::create_dir_all(parent);
         }
-        if let Ok(mut f) = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(path)
-        {
-            for item in set {
-                let _ = writeln!(f, "{}", item);
-            }
+        let tmp = format!("{}.tmp", path);
+        let mut body = String::new();
+        for item in set {
+            body.push_str(item);
+            body.push('\n');
         }
+        if fs::write(&tmp, body).is_err() {
+            return;
+        }
+        let _ = fs::rename(&tmp, path);
     }
 
 
@@ -173,6 +172,26 @@ impl GameDetector {
 
     fn save_disabled(&self) {
         Self::save_set(DISABLED_GAMES_PATH, &self.disabled_games);
+    }
+
+    /// Cheap recheck for packages held in the negative cache. A cached
+    /// non-game can start its engine later (Unity app updating, new launch
+    /// path), so let the /proc-based engine check promote it without the
+    /// expensive dumpsys/cmd-game probes. This recheck also clears the cache
+    /// when an engine is found, so a just-promoted game is not delayed another
+    /// 60 s inside this call. It only runs for a package that was foreground
+    /// long enough to be cached, and never forks for system packages.
+    fn try_promote_negative_cache(&mut self, pkg: &str) {
+        if pkg.is_empty() || Self::is_system_pkg(pkg) || self.disabled_games.contains(pkg) {
+            return;
+        }
+        if !Self::check_engine_proc(pkg) {
+            return;
+        }
+        eprintln!("AUTO-LEARN game (Engine proc): {}", pkg);
+        self.auto_games.insert(pkg.to_string());
+        self.save_auto();
+        self.neg_cache.remove(pkg);
     }
 
     /// Extract package name dari line dumpsys format (mCurrentFocus, topResumedActivity, mFocusedApp)
@@ -391,8 +410,13 @@ impl GameDetector {
             return Some(true);
         }
         // Negative cache: don't re-probe a known non-game within TTL.
-        if let Some(at) = self.neg_cache.get(pkg) {
+        // A package cached while idle can start its engine later, so give the
+        // cheap /proc check one chance to promote it before returning false.
+        if let Some(at) = self.neg_cache.get(pkg).copied() {
             if at.elapsed() < Duration::from_secs(60) {
+                if Self::check_engine_proc(pkg) {
+                    return Some(true);
+                }
                 return Some(false);
             }
         }
@@ -429,8 +453,12 @@ impl GameDetector {
 
         // Cek juga libraries yang di-load proses via /proc/<pid>/maps jika ada
         let pid_out = run_cmd("pidof", &[pkg]);
-        let pid = pid_out.trim();
-        if !pid.is_empty() {
+        let pids: Vec<&str> = pid_out
+            .split_whitespace()
+            .filter(|p| p.chars().all(|c| c.is_ascii_digit()))
+            .collect();
+        for pid in pids {
+            // A pid can exit between pidof and this read; simply try the next one.
             let maps_path = format!("/proc/{}/maps", pid);
             if let Ok(maps) = fs::read_to_string(&maps_path) {
                 let lower = maps.to_lowercase();

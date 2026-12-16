@@ -72,9 +72,13 @@ pub fn apply_profile(profile: &BoostProfile) -> ApplyReport {
     let c4max = profile.cpu4_max;
     if let Err(e) = write_max(CPU0_MAX, c0max) {
         errors.push(e);
+    } else {
+        note_knob("cpu_freq", CPU0_MAX, &c0max.to_string());
     }
     if let Err(e) = write_max(CPU4_MAX, c4max) {
         errors.push(e);
+    } else {
+        note_knob("cpu_freq", CPU4_MAX, &c4max.to_string());
     }
 
     // 2b. GPU ceiling. Before this existed every preset shared the hardware
@@ -84,8 +88,15 @@ pub fn apply_profile(profile: &BoostProfile) -> ApplyReport {
     let gpu_cap = if profile.gpu_max > 0 {
         if let Err(e) = write_max(GPU_MAX, profile.gpu_max) {
             errors.push(e);
+        } else {
+            note_knob("gpu_freq", GPU_MAX, &profile.gpu_max.to_string());
         }
-        profile.gpu_max.max(read_u32(GPU_MAX))
+        let actual = read_u32(GPU_MAX);
+        if actual > 0 {
+            profile.gpu_max.min(actual)
+        } else {
+            profile.gpu_max
+        }
     } else {
         read_u32(GPU_MAX)
     };
@@ -98,32 +109,44 @@ pub fn apply_profile(profile: &BoostProfile) -> ApplyReport {
     // 3. Apply GPU governor
     if let Err(e) = write_verified(GPU_GOV, &profile.gpu_gov) {
         errors.push(e);
+    } else {
+        note_knob("gpu_freq", GPU_GOV, &profile.gpu_gov);
     }
 
     // 4. Apply GPU min clock
     let min_s = gpu_min.to_string();
     if let Err(e) = write_verified(GPU_MIN, &min_s) {
         errors.push(e);
+    } else {
+        note_knob("gpu_freq", GPU_MIN, &min_s);
     }
 
     // 5. Apply CPU LITTLE (cpu0) min freq
     let c0_s = cpu0_min.to_string();
     if let Err(e) = write_verified(CPU0_MIN, &c0_s) {
         errors.push(e);
+    } else {
+        note_knob("cpu_freq", CPU0_MIN, &c0_s);
     }
 
     // 6. Apply CPU BIG (cpu4) min freq
     let c4_s = cpu4_min.to_string();
     if let Err(e) = write_verified(CPU4_MIN, &c4_s) {
         errors.push(e);
+    } else {
+        note_knob("cpu_freq", CPU4_MIN, &c4_s);
     }
 
     // 7. Apply CPU governors (ESPORTS pins to "performance").
     if let Err(e) = write_verified(CPU0_GOV, &profile.cpu0_gov) {
         errors.push(e);
+    } else {
+        note_knob("cpu_freq", CPU0_GOV, &profile.cpu0_gov);
     }
     if let Err(e) = write_verified(CPU4_GOV, &profile.cpu4_gov) {
         errors.push(e);
+    } else {
+        note_knob("cpu_freq", CPU4_GOV, &profile.cpu4_gov);
     }
 
     let success = errors.is_empty();
@@ -141,6 +164,18 @@ pub fn apply_profile(profile: &BoostProfile) -> ApplyReport {
         success,
         errors,
     }
+}
+
+/// Journal a successfully applied knob with its readback value so Harmony's
+/// drift detector sees CPU/GPU max and governors too, not just one path.
+fn note_knob(domain: &str, path: &str, target: &str) {
+    let actual = read_file(path);
+    let v = if actual.trim().is_empty() {
+        target
+    } else {
+        actual.trim()
+    };
+    crate::harmony::note_write(domain, path, v);
 }
 
 /// True when a ceiling is not in force.

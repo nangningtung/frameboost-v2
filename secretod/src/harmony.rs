@@ -21,6 +21,10 @@ const JOURNAL_PATH: &str = "/data/adb/secreto_space/harmony_journal.jsonl";
 const JOURNAL_MAX_LINES: usize = 500;
 const RSS_OVERHEAD_KB: u64 = 100 * 1024;
 pub const CACHE_TTL: Duration = Duration::from_secs(10);
+/// Harmony tick runs every 250 ms while a game is active. Rewriting the
+/// journal four times per second for the same condition caused avoidable
+/// flash churn; one marker per 30 s is enough for drift visibility.
+const TICK_JOURNAL_COOLDOWN: Duration = Duration::from_secs(30);
 
 #[derive(Serialize, Clone, Debug, Default)]
 pub struct ModuleInfo {
@@ -1069,8 +1073,27 @@ fn read_journal_entries() -> Vec<JournalEntry> {
         .collect()
 }
 
+fn last_write_entry(
+    domain: &str,
+    path: &str,
+    value: &str,
+) -> Option<JournalEntry> {
+    read_journal_entries()
+        .into_iter()
+        .rev()
+        .find(|e| e.kind == "write" && e.domain == domain && e.path == path)
+        .filter(|e| e.value == value)
+}
+
 /// Record a (potential) knob write. Journal failures are silently ignored.
+/// Repeated identical writes are collapsed: a keep-alive re-apply must not
+/// grow the journal at every 250 ms game tick.
 pub fn note_write(domain: &str, path: &str, value: &str) {
+    if let Some(last) = last_write_entry(domain, path, value) {
+        if now_epoch().saturating_sub(last.ts) < CACHE_TTL.as_secs() {
+            return;
+        }
+    }
     append_journal(&JournalEntry {
         ts: now_epoch(),
         kind: "write".to_string(),
@@ -1088,8 +1111,12 @@ fn is_drift(expected: &str, actual: &str) -> bool {
     !actual.is_empty() && actual != expected
 }
 
-// A path is logged as drift at most once per daemon lifetime.
-static DRIFT_LOGGED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+// A path is logged as drift at most once per 30 s. `Instant` is monotonic,
+// so wall-clock jumps cannot re-enable repeated writes unexpectedly.
+static DRIFT_LOGGED: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
+/// Last tick-journal marker, throttled so repeated drift detection does not
+/// rewrite the 500-line journal at the daemon's 250 ms tick cadence.
+static LAST_TICK_MARKER: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// Compare journalled writes against live node values; never writes sysfs.
 pub fn check_drift() -> Vec<DriftEvent> {
@@ -1102,8 +1129,14 @@ pub fn check_drift() -> Vec<DriftEvent> {
             continue;
         }
         if let Ok(mut guard) = DRIFT_LOGGED.lock() {
-            let seen = guard.get_or_insert_with(HashSet::new);
-            if seen.insert(entry.path.clone()) {
+            let seen = guard.get_or_insert_with(HashMap::new);
+            let now = Instant::now();
+            let due = match seen.get(&entry.path) {
+                Some(at) if now.duration_since(*at) < TICK_JOURNAL_COOLDOWN => false,
+                _ => true,
+            };
+            if due {
+                seen.insert(entry.path.clone(), now);
                 append_journal(&JournalEntry {
                     ts: now_epoch(),
                     kind: "drift".to_string(),
@@ -1111,7 +1144,9 @@ pub fn check_drift() -> Vec<DriftEvent> {
                     path: entry.path.clone(),
                     expected: entry.value.clone(),
                     actual: actual.clone(),
-                    ..Default::default()
+                    detail: format!("{} drifted from journalled value", entry.domain),
+                    value: String::new(),
+                    mode: String::new(),
                 });
             }
         }
@@ -1129,7 +1164,27 @@ pub fn check_drift() -> Vec<DriftEvent> {
 
 /// Periodic hook: report drift and refresh a stale cache. No sysfs writes.
 pub fn tick() {
-    if !check_drift().is_empty() {
+    let has_drift = !check_drift().is_empty();
+    let write_marker = if has_drift {
+        match LAST_TICK_MARKER.lock() {
+            Ok(mut guard) => {
+                let now = Instant::now();
+                let due = guard
+                    .map(|at| now.duration_since(at) >= TICK_JOURNAL_COOLDOWN)
+                    .unwrap_or(true);
+                if due {
+                    *guard = Some(now);
+                    true
+                } else {
+                    false
+                }
+            }
+            Err(_) => false,
+        }
+    } else {
+        false
+    };
+    if write_marker {
         append_journal(&JournalEntry {
             ts: now_epoch(),
             kind: "tick".to_string(),

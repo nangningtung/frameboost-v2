@@ -17,6 +17,10 @@
 //! Transaction codes are not part of the AIDL contract, so they are hardcoded
 //! per release instead of guessed. A wrong code can only make the transaction
 //! fail, in which case the daemon keeps using dumpsys.
+//!
+//! Only the parcel prefix is read. Reading further into the reply crosses the
+//! protected binder object region and makes libbinder log `protected data`
+//! errors several times per second, so the scan is deliberately bounded.
 
 use std::ffi::{c_void, CStr};
 use std::os::raw::c_char;
@@ -61,6 +65,12 @@ extern "C" {
 }
 
 const RTLD_NOW: i32 = 2;
+
+/// RootTaskInfo writes the top component near the start of the parcel. Cap the
+/// raw read so the scanner never walks into binder object offsets/protected
+/// data. 1024 bytes is enough for a package/component plus the fixed header.
+const MAX_SCAN_BYTES: usize = 1024;
+const SCAN_WORDS: usize = MAX_SCAN_BYTES / 4;
 
 fn ndk() -> Option<&'static Ndk> {
     static N: OnceLock<Option<Ndk>> = OnceLock::new();
@@ -318,7 +328,7 @@ pub fn try_start() -> bool {
         let Some(o) = call(n, atm, code, |_| {}) else {
             continue;
         };
-        let bytes = parcel_words(n, o);
+        let bytes = parcel_prefix(n, o);
         unsafe { (n.AParcel_delete)(o) };
         let Some(bytes) = bytes else {
             continue;
@@ -376,10 +386,10 @@ fn focused_poller() {
         let Some(o) = call(n, atm, code, |_| {}) else {
             continue;
         };
-        // Scan the reply for the first package-like string. RootTaskInfo writes
-        // the top activity component before the base intent, so the first match
-        // is the app on screen.
-        let bytes = parcel_words(n, o);
+        // Scan only the reply prefix for the first package-like string. RootTaskInfo
+        // writes the top activity component before the base intent, so the first
+        // match is the app on screen.
+        let bytes = parcel_prefix(n, o);
         unsafe { (n.AParcel_delete)(o) };
         let Some(bytes) = bytes else {
             continue;
@@ -397,23 +407,27 @@ fn screen_on() -> bool {
     crate::powercfg::screen_on()
 }
 
-/// Raw payload bytes of a received parcel: read int32 words until exhaustion.
+/// Raw payload prefix of a received parcel, bounded by [`SCAN_WORDS`].
 ///
 /// `AParcel_marshal` cannot be used on a received parcel and is not exported
-/// before Android 13, so the payload is drained word by word. A word is just
-/// four bytes whatever AIDL type it belongs to, so reassembling them gives the
-/// blob the scanner needs.
-fn parcel_words(n: &Ndk, parcel: P) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    loop {
+/// before Android 13, so the prefix is read word by word. A word is four bytes
+/// whatever AIDL type it belongs to. Crucially, this never reads to exhaustion:
+/// continuing past the package string walks through object offsets into the
+/// protected binder data region and is what produced the recurring
+/// `E/libbinder.Parcel` log spam.
+fn parcel_prefix(n: &Ndk, parcel: P) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(MAX_SCAN_BYTES);
+    for _ in 0..SCAN_WORDS {
         let mut v = 0i32;
         if unsafe { (n.AParcel_readInt32)(parcel, &mut v) } != 0 {
             break;
         }
-        if out.len() + 4 > 10 * 1024 * 1024 {
-            return None;
-        }
         out.extend_from_slice(&v.to_le_bytes());
+        // Stop as soon as the string we need is complete; do not touch the
+        // following binder object/offset words at all.
+        if first_package(&out).is_some() {
+            break;
+        }
     }
     (!out.is_empty()).then_some(out)
 }
