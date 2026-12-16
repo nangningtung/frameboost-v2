@@ -71,7 +71,7 @@
     <!-- ============================================================== -->
     <LinearLayout
         android:id="@+id/view_sidepanel"
-        android:layout_width="306dp"
+        android:layout_width="248dp"
         android:layout_height="wrap_content"
         android:paddingTop="14dp"
         android:paddingBottom="11dp"

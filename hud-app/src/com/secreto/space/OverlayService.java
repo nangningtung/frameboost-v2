@@ -539,7 +539,7 @@ public class OverlayService extends Service {
 
     private int panelWidth() {
         int w = viewSidePanel != null ? viewSidePanel.getWidth() : 0;
-        return w > 0 ? w : dp(306);
+        return w > 0 ? w : dp(248);
     }
 
     private void clampY() {
