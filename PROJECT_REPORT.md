@@ -1881,3 +1881,28 @@ HIDDEN -> DOCKED <300 ms) setelah keluar game. Dua penyebab:
   17.0 ms, quick tools rounded.
 - \smoke-test.ps1\: PASS (setelah game ditutup).
 - Bukti: \dump/21-sidepanel-gamespace/\.
+---
+
+## 27. Sidepanel tampilan kalem ala Game Space (2026-12-16)
+
+### 27.1 Permintaan & referensi
+Tampilan sidepanel "alay lebay" disederhanakan mengikuti drawer Game Space di
+\docs/game_space_pixel_os_game_launcher_cover.html\: surface \#141821\ 96%,
+border putih 0.14, radius 22px, padding 12px; teks \#E2E2E9\/\#9EA3B0\;
+satu accent \#A8C7FA\; tanpa gradasi, rail menyala, rainbow FPS/suhu, atau
+letter-spacing.
+
+### 27.2 Perubahan
+- \OverlayService.java\: palet dinetralisir; \ccentColor()\ satu warna;
+  angka FPS selalu teks primer; frame-time/jank/suhu teks sekunder; status
+  dot tetap bermakna; GOS/record/preset aktif pakai accent tunggal.
+- Drawable: bg_panel/hero_card/segment_*/icon_button/dot/monitor_rail/
+  handle_grip/edge_handle{,_left} → permukaan netral, border hairline,
+  tanpa gradient.
+- \overlay_layout.xml\: accent rail dihapus, semua letterSpacing dihapus,
+  label bold → normal (kecuali angka FPS besar), warna dinetralisir.
+
+### 27.3 Verifikasi
+- Screenshot panel di MLBB (dump/22-sidepanel-calm/sidepanel-calm.png):
+  header GAME SPACE, teks putih/abu, satu accent biru lembut, tanpa neon.
+- \smoke-test.ps1\: PASS.

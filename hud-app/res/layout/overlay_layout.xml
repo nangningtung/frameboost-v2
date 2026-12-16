@@ -58,7 +58,7 @@
                     android:maxLines="3"
                     android:text="--"
                     android:textAlignment="center"
-                    android:textColor="#00E5FF"
+                    android:textColor="#A8C7FA"
                     android:textSize="14sp"
                     android:textStyle="bold" />
             </LinearLayout>
@@ -80,14 +80,6 @@
         android:background="@drawable/bg_panel"
         android:orientation="vertical"
         android:visibility="gone">
-
-        <!-- Game Space accent rail along the top edge -->
-        <View
-            android:layout_width="48dp"
-            android:layout_height="3dp"
-            android:layout_gravity="center_horizontal"
-            android:layout_marginBottom="8dp"
-            android:background="@drawable/bg_monitor_rail" />
 
         <!-- 1. FIXED TOP SECTION (DIEM SAAT SCROLL) -->
         <LinearLayout
@@ -122,7 +114,6 @@
                         android:layout_height="wrap_content"
                         android:fontFamily="sans-serif-medium"
                         android:includeFontPadding="false"
-                        android:letterSpacing="0.08"
                         android:text="GAME SPACE"
                         android:textColor="#F1F5F9"
                         android:textSize="13sp"
@@ -136,7 +127,7 @@
                         android:ellipsize="end"
                         android:maxLines="1"
                         android:text="Game Space"
-                        android:textColor="#94A3B8"
+                        android:textColor="#9EA3B0"
                         android:textSize="9.5sp" />
                 </LinearLayout>
 
@@ -147,7 +138,7 @@
                     android:background="@drawable/bg_icon_button"
                     android:gravity="center"
                     android:text="✕"
-                    android:textColor="#94A3B8"
+                    android:textColor="#9EA3B0"
                     android:textSize="13sp"
                     android:textStyle="bold" />
             </LinearLayout>
@@ -173,11 +164,10 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:fontFamily="sans-serif-medium"
-                        android:letterSpacing="0.06"
                         android:text="SESSION"
-                        android:textColor="#8798AC"
+                        android:textColor="#9EA3B0"
                         android:textSize="8sp"
-                        android:textStyle="bold" />
+                        android:textStyle="normal" />
 
                     <TextView
                         android:id="@+id/txt_sess_time"
@@ -201,11 +191,10 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:fontFamily="monospace"
-                        android:letterSpacing="0.06"
                         android:text="JANK"
-                        android:textColor="#8798AC"
+                        android:textColor="#9EA3B0"
                         android:textSize="8sp"
-                        android:textStyle="bold" />
+                        android:textStyle="normal" />
 
                     <TextView
                         android:id="@+id/txt_sess_jank"
@@ -229,11 +218,10 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:fontFamily="monospace"
-                        android:letterSpacing="0.06"
                         android:text="ASLEEP"
-                        android:textColor="#8798AC"
+                        android:textColor="#9EA3B0"
                         android:textSize="8sp"
-                        android:textStyle="bold" />
+                        android:textStyle="normal" />
 
                     <TextView
                         android:id="@+id/txt_sess_apps"
@@ -257,11 +245,10 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:fontFamily="monospace"
-                        android:letterSpacing="0.06"
                         android:text="THERMAL"
-                        android:textColor="#8798AC"
+                        android:textColor="#9EA3B0"
                         android:textSize="8sp"
-                        android:textStyle="bold" />
+                        android:textStyle="normal" />
 
                     <TextView
                         android:id="@+id/txt_sess_thermal"
@@ -269,7 +256,7 @@
                         android:layout_height="wrap_content"
                         android:fontFamily="sans-serif-medium"
                         android:text="OK"
-                        android:textColor="#22C55E"
+                        android:textColor="#E2E2E9"
                         android:textSize="11sp"
                         android:textStyle="bold" />
                 </LinearLayout>
@@ -300,11 +287,10 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:fontFamily="sans-serif-medium"
-                            android:letterSpacing="0.08"
                             android:text="REALTIME FPS"
-                            android:textColor="#8798AC"
+                            android:textColor="#9EA3B0"
                             android:textSize="9sp"
-                            android:textStyle="bold" />
+                            android:textStyle="normal" />
 
                         <TextView
                             android:id="@+id/txt_m_fps"
@@ -313,8 +299,8 @@
                             android:fontFamily="sans-serif-medium"
                             android:includeFontPadding="false"
                             android:text="-- FPS"
-                            android:textColor="#00E5FF"
-                            android:textSize="26sp"
+                            android:textColor="#E2E2E9"
+                            android:textSize="24sp"
                             android:textStyle="bold" />
                     </LinearLayout>
 
@@ -324,15 +310,14 @@
                         android:layout_height="wrap_content"
                         android:background="@drawable/bg_segment_track"
                         android:fontFamily="monospace"
-                        android:letterSpacing="0.05"
                         android:paddingStart="8dp"
                         android:paddingEnd="8dp"
                         android:paddingTop="3dp"
                         android:paddingBottom="3dp"
                         android:text="-- MS"
-                        android:textColor="#8798AC"
+                        android:textColor="#9EA3B0"
                         android:textSize="9sp"
-                        android:textStyle="bold" />
+                        android:textStyle="normal" />
                 </LinearLayout>
 
                 <!-- Cockpit Divider -->
@@ -341,7 +326,7 @@
                     android:layout_height="1dp"
                     android:layout_marginTop="7dp"
                     android:layout_marginBottom="7dp"
-                    android:background="#1B2433" />
+                    android:background="#14FFFFFF" />
 
                 <!-- 2x2 Clean Telemetry Matrix -->
                 <LinearLayout
@@ -360,11 +345,10 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:letterSpacing="0.05"
                             android:text="GPU CLK"
-                            android:textColor="#8798AC"
+                            android:textColor="#9EA3B0"
                             android:textSize="9sp"
-                            android:textStyle="bold" />
+                            android:textStyle="normal" />
 
                         <TextView
                             android:id="@+id/txt_m_gpu"
@@ -375,7 +359,7 @@
                             android:text="N/A"
                             android:textColor="#F1F5F9"
                             android:textSize="10.5sp"
-                            android:textStyle="bold" />
+                            android:textStyle="normal" />
                     </LinearLayout>
 
                     <!-- Col 2: CPU BIG -->
@@ -389,11 +373,10 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:letterSpacing="0.05"
                             android:text="CPU BIG"
-                            android:textColor="#8798AC"
+                            android:textColor="#9EA3B0"
                             android:textSize="9sp"
-                            android:textStyle="bold" />
+                            android:textStyle="normal" />
 
                         <TextView
                             android:id="@+id/txt_m_cpu"
@@ -404,7 +387,7 @@
                             android:text="N/A"
                             android:textColor="#F1F5F9"
                             android:textSize="10.5sp"
-                            android:textStyle="bold" />
+                            android:textStyle="normal" />
                     </LinearLayout>
                 </LinearLayout>
 
@@ -425,11 +408,10 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:letterSpacing="0.05"
                             android:text="NETWORK"
-                            android:textColor="#8798AC"
+                            android:textColor="#9EA3B0"
                             android:textSize="9sp"
-                            android:textStyle="bold" />
+                            android:textStyle="normal" />
 
                         <TextView
                             android:id="@+id/txt_m_net"
@@ -438,9 +420,9 @@
                             android:layout_marginTop="1dp"
                             android:fontFamily="sans-serif-medium"
                             android:text="N/A"
-                            android:textColor="#00E676"
+                            android:textColor="#E2E2E9"
                             android:textSize="10.5sp"
-                            android:textStyle="bold" />
+                            android:textStyle="normal" />
                     </LinearLayout>
 
                     <!-- Col 4: BATTERY -->
@@ -454,11 +436,10 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:letterSpacing="0.05"
                             android:text="BATTERY"
-                            android:textColor="#8798AC"
+                            android:textColor="#9EA3B0"
                             android:textSize="9sp"
-                            android:textStyle="bold" />
+                            android:textStyle="normal" />
 
                         <TextView
                             android:id="@+id/txt_m_bat"
@@ -469,7 +450,7 @@
                             android:text="N/A"
                             android:textColor="#F1F5F9"
                             android:textSize="10.5sp"
-                            android:textStyle="bold" />
+                            android:textStyle="normal" />
                     </LinearLayout>
                 </LinearLayout>
             </LinearLayout>
@@ -498,18 +479,17 @@
                     android:layout_height="1dp"
                     android:layout_marginTop="8dp"
                     android:layout_marginBottom="7dp"
-                    android:background="#1B2433" />
+                    android:background="#14FFFFFF" />
 
                 <!-- QUICK TOOLS: 2x2 Ergonomic Gaming Grid -->
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:fontFamily="sans-serif-medium"
-                    android:letterSpacing="0.06"
                     android:text="QUICK GAMING TOOLS"
-                    android:textColor="#94A3B8"
+                    android:textColor="#9EA3B0"
                     android:textSize="9sp"
-                    android:textStyle="bold" />
+                    android:textStyle="normal" />
 
                 <!-- Row 1: DND (full width) -->
                 <LinearLayout
@@ -525,7 +505,7 @@
                         android:background="@drawable/bg_segment_active"
                         android:drawableStart="@drawable/ic_quick_notif"
                         android:drawablePadding="7dp"
-                        android:drawableTint="#00E5FF"
+                        android:drawableTint="#A8C7FA"
                         android:fontFamily="sans-serif-medium"
                         android:gravity="center"
                         android:minHeight="48dp"
@@ -555,7 +535,7 @@
                         android:background="@drawable/bg_segment_track"
                         android:drawableStart="@drawable/ic_quick_bypass"
                         android:drawablePadding="7dp"
-                        android:drawableTint="#94A3B8"
+                        android:drawableTint="#9EA3B0"
                         android:fontFamily="sans-serif-medium"
                         android:gravity="center"
                         android:minHeight="48dp"
@@ -577,7 +557,7 @@
                         android:background="@drawable/bg_segment_track"
                         android:drawableStart="@drawable/ic_quick_gos"
                         android:drawablePadding="7dp"
-                        android:drawableTint="#94A3B8"
+                        android:drawableTint="#9EA3B0"
                         android:fontFamily="sans-serif-medium"
                         android:gravity="center"
                         android:minHeight="48dp"
@@ -597,11 +577,10 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
                     android:fontFamily="sans-serif-medium"
-                    android:letterSpacing="0.06"
                     android:text="CAPTURE"
-                    android:textColor="#94A3B8"
+                    android:textColor="#9EA3B0"
                     android:textSize="9sp"
-                    android:textStyle="bold" />
+                    android:textStyle="normal" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -643,7 +622,7 @@
                         android:paddingEnd="6dp"
                         android:text="RECORD"
                         android:textAllCaps="false"
-                        android:textColor="#94A3B8"
+                        android:textColor="#9EA3B0"
                         android:textSize="10sp"
                         android:textStyle="bold" />
                 </LinearLayout>
@@ -668,7 +647,7 @@
                         android:minWidth="0dp"
                         android:text="480p 6M"
                         android:textAllCaps="false"
-                        android:textColor="#94A3B8"
+                        android:textColor="#9EA3B0"
                         android:textSize="9.5sp" />
 
                     <Button
@@ -685,7 +664,7 @@
                         android:minWidth="0dp"
                         android:text="720p 8M"
                         android:textAllCaps="false"
-                        android:textColor="#94A3B8"
+                        android:textColor="#9EA3B0"
                         android:textSize="9.5sp" />
 
                     <Button
@@ -701,7 +680,7 @@
                         android:minWidth="0dp"
                         android:text="1080p 16M"
                         android:textAllCaps="false"
-                        android:textColor="#94A3B8"
+                        android:textColor="#9EA3B0"
                         android:textSize="9.5sp" />
                 </LinearLayout>
 
@@ -711,18 +690,17 @@
                     android:layout_height="1dp"
                     android:layout_marginTop="8dp"
                     android:layout_marginBottom="7dp"
-                    android:background="#1B2433" />
+                    android:background="#14FFFFFF" />
 
                 <!-- PERFORMANCE PRESET Section -->
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:fontFamily="sans-serif-medium"
-                    android:letterSpacing="0.06"
                     android:text="PERFORMANCE PRESET"
-                    android:textColor="#94A3B8"
+                    android:textColor="#9EA3B0"
                     android:textSize="9sp"
-                    android:textStyle="bold" />
+                    android:textStyle="normal" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -744,7 +722,7 @@
                         android:padding="0dp"
                         android:text="ECO"
                         android:textAllCaps="false"
-                        android:textColor="#94A3B8"
+                        android:textColor="#9EA3B0"
                         android:textSize="9.5sp"
                         android:textStyle="bold" />
 
@@ -761,7 +739,7 @@
                         android:padding="0dp"
                         android:text="BAL"
                         android:textAllCaps="false"
-                        android:textColor="#94A3B8"
+                        android:textColor="#9EA3B0"
                         android:textSize="9.5sp"
                         android:textStyle="bold" />
 
@@ -778,7 +756,7 @@
                         android:padding="0dp"
                         android:text="PERF"
                         android:textAllCaps="false"
-                        android:textColor="#94A3B8"
+                        android:textColor="#9EA3B0"
                         android:textSize="9.5sp"
                         android:textStyle="bold" />
 
@@ -795,7 +773,7 @@
                         android:padding="0dp"
                         android:text="ESP"
                         android:textAllCaps="false"
-                        android:textColor="#94A3B8"
+                        android:textColor="#9EA3B0"
                         android:textSize="9.5sp"
                         android:textStyle="bold" />
                 </LinearLayout>
@@ -806,7 +784,7 @@
                     android:layout_height="1dp"
                     android:layout_marginTop="8dp"
                     android:layout_marginBottom="7dp"
-                    android:background="#1B2433" />
+                    android:background="#14FFFFFF" />
 
                 <!-- FLOATING MONITOR Section -->
                 <LinearLayout
@@ -821,22 +799,20 @@
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
                         android:fontFamily="sans-serif-medium"
-                        android:letterSpacing="0.06"
                         android:text="FLOATING MONITOR"
-                        android:textColor="#94A3B8"
+                        android:textColor="#9EA3B0"
                         android:textSize="9sp"
-                        android:textStyle="bold" />
+                        android:textStyle="normal" />
 
                     <TextView
                         android:id="@+id/txt_telemetry_state"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:fontFamily="sans-serif-medium"
-                        android:letterSpacing="0.04"
                         android:text="ON"
-                        android:textColor="#00E5FF"
+                        android:textColor="#A8C7FA"
                         android:textSize="9sp"
-                        android:textStyle="bold" />
+                        android:textStyle="normal" />
                 </LinearLayout>
 
                 <LinearLayout
@@ -859,7 +835,7 @@
                         android:padding="0dp"
                         android:text="OFF"
                         android:textAllCaps="false"
-                        android:textColor="#94A3B8"
+                        android:textColor="#9EA3B0"
                         android:textSize="9sp"
                         android:textStyle="bold" />
 
@@ -893,7 +869,7 @@
                         android:padding="0dp"
                         android:text="+ TEMP"
                         android:textAllCaps="false"
-                        android:textColor="#94A3B8"
+                        android:textColor="#9EA3B0"
                         android:textSize="9sp"
                         android:textStyle="bold" />
 
@@ -910,7 +886,7 @@
                         android:padding="0dp"
                         android:text="+ GPU"
                         android:textAllCaps="false"
-                        android:textColor="#94A3B8"
+                        android:textColor="#9EA3B0"
                         android:textSize="9sp"
                         android:textStyle="bold" />
                 </LinearLayout>
@@ -921,9 +897,8 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
                     android:gravity="center"
-                    android:letterSpacing="0.02"
                     android:text="Secreto Space · Swipe to close"
-                    android:textColor="#8798AC"
+                    android:textColor="#9EA3B0"
                     android:textSize="9sp" />
 
             </LinearLayout>

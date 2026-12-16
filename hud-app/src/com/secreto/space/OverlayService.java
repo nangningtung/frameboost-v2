@@ -34,13 +34,13 @@ public class OverlayService extends Service {
     private static final String CHANNEL_ID = "secreto_hud_channel";
     static final String PREFS = "hud_prefs";
 
-    private static final int COLOR_DIM = 0xFF94A3B8;
-    private static final int COLOR_ACCENT = 0xFF00E5FF;
+    private static final int COLOR_DIM = 0xFF9EA3B0;
+    private static final int COLOR_ACCENT = 0xFFA8C7FA;
     private static final int COLOR_ACTIVE_TEXT = 0xFFFFFFFF;
-    private static final int COLOR_TEXT = 0xFFF1F5F9;
-    private static final int COLOR_GREEN = 0xFF00E676;
-    private static final int COLOR_AMBER = 0xFFFF9100;
-    private static final int COLOR_RED = 0xFFFF1744;
+    private static final int COLOR_TEXT = 0xFFE2E2E9;
+    private static final int COLOR_GREEN = 0xFFA8C7FA;
+    private static final int COLOR_AMBER = 0xFFD9A441;
+    private static final int COLOR_RED = 0xFFFF6B6B;
 
     private static final int BUBBLE_SIZE_DP = 56;
     private static final int BUBBLE_VISIBLE_WIDTH_DP = 36;
@@ -1104,8 +1104,8 @@ public class OverlayService extends Service {
             if (gosDisabled) setAccentActiveBg(btnQuickGos);
             else btnQuickGos.setBackgroundResource(R.drawable.bg_segment_track);
             btnQuickGos.setText(gosDisabled ? "GOS KILL" : "GOS ON");
-            btnQuickGos.setTextColor(gosDisabled ? COLOR_GREEN : COLOR_DIM);
-            tintQuickIcon(btnQuickGos, gosDisabled ? COLOR_GREEN : COLOR_DIM);
+            btnQuickGos.setTextColor(gosDisabled ? COLOR_ACCENT : COLOR_DIM);
+            tintQuickIcon(btnQuickGos, gosDisabled ? COLOR_ACCENT : COLOR_DIM);
         }
     }
 
@@ -1216,15 +1216,12 @@ public class OverlayService extends Service {
         btnCaptureRecord.setText(recording ? "STOP REC 0:00" : "RECORD");
         btnCaptureRecord.setBackgroundResource(
                 recording ? R.drawable.bg_segment_record : R.drawable.bg_segment_track);
-        btnCaptureRecord.setTextColor(recording ? 0xFFFF8A9A : COLOR_DIM);
+        btnCaptureRecord.setTextColor(recording ? COLOR_TEXT : COLOR_DIM);
     }
 
-    /** Panel accent follows the active game preset, matching the WebUI palette. */
+    /** One restrained accent for active states; no per-preset rainbow. */
     private int accentColor() {
-        if ("BATTERY".equals(activePreset)) return 0xFF81C995;
-        if ("PERFORMANCE".equals(activePreset)) return 0xFFFFB95E;
-        if ("ESPORTS".equals(activePreset)) return 0xFFC6FF00;
-        return 0xFFA8C7FA; // BALANCED
+        return COLOR_ACCENT;
     }
 
     private void applyAccent() {
@@ -1505,25 +1502,17 @@ public class OverlayService extends Service {
                 ? String.format(java.util.Locale.US, "%.0f", data.fps)
                 : "--";
 
-        int fpsInt = (int) Math.round(data.fps);
-        int fpsColor;
-        if (fpsInt >= 55) fpsColor = COLOR_ACCENT;
-        else if (fpsInt >= 40) fpsColor = COLOR_GREEN;
-        else if (fpsInt >= 25) fpsColor = COLOR_AMBER;
-        else if (fpsInt > 0) fpsColor = COLOR_RED;
-        else fpsColor = 0xFF64748B;
-
-        // The rail is the only loud element, so the bubble stays readable
-        // without a neon frame around the whole card.
+        // Simple, calm HUD: the FPS number is always primary text. No neon
+        // threshold rainbow; the single accent lives only on the status rail.
         if (edgeAccent != null) {
-            edgeAccent.setBackgroundTintList(ColorStateList.valueOf(fpsColor));
+            edgeAccent.setBackgroundTintList(ColorStateList.valueOf(COLOR_ACCENT));
         }
 
         String temp = data.tempBigC > 0 ? (data.tempBigC + "°") : "--°";
-        int tempColor = data.tempBigC >= 85 ? COLOR_RED : (data.tempBigC >= 78 ? COLOR_AMBER : 0xFF94A3B8);
+        int tempColor = data.tempBigC >= 85 ? COLOR_RED : (data.tempBigC >= 78 ? COLOR_AMBER : COLOR_DIM);
 
         android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder();
-        appendSpan(sb, fps, fpsColor, 1f);
+        appendSpan(sb, fps, COLOR_TEXT, 1f);
         float size;
 
         if ("DETAIL".equals(hudType)) {
@@ -1606,17 +1595,14 @@ public class OverlayService extends Service {
         if (!fps.equals(lastMFps)) { txtMFps.setText(fps); lastMFps = fps; }
 
         String frameMs;
-        int frameMsColor;
         if (data.fps > 0) {
             frameMs = String.format(java.util.Locale.US, "%.1f MS", 1000.0 / data.fps);
-            frameMsColor = data.fps >= 50 ? COLOR_GREEN : data.fps >= 30 ? COLOR_AMBER : COLOR_RED;
         } else {
             frameMs = "NO SIGNAL";
-            frameMsColor = COLOR_DIM;
         }
         if (txtMFpsStatus != null && !frameMs.equals(lastMFpsStatus)) {
             txtMFpsStatus.setText(frameMs);
-            txtMFpsStatus.setTextColor(frameMsColor);
+            txtMFpsStatus.setTextColor(COLOR_DIM);
             lastMFpsStatus = frameMs;
         }
 
@@ -1651,8 +1637,7 @@ public class OverlayService extends Service {
                     : "--";
             if (!jank.equals(lastSessJank)) {
                 txtSessJank.setText(jank);
-                txtSessJank.setTextColor(data.sessionJank >= 30 ? COLOR_RED
-                        : data.sessionJank >= 15 ? COLOR_AMBER : COLOR_GREEN);
+                txtSessJank.setTextColor(COLOR_TEXT);
                 lastSessJank = jank;
             }
 

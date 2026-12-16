@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Soft neutral hairline, not a glowing rail. -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
     <corners android:radius="1dp" />
-    <solid android:color="#00E5FF" />
+    <solid android:color="#26FFFFFF" />
 </shape>
