@@ -363,7 +363,13 @@ impl AutoDaemon {
         // Auto-bypass: when this game asks for it and the charger is plugged in,
         // pause charging for the session. Throttled internally and only ever
         // acts once per session; a manual bypass is never claimed.
-        if in_game && !paused && !self.current_game.is_empty() && !self.standby_active {
+        if in_game
+            && !paused
+            && !self.current_game.is_empty()
+            && !self.standby_active
+            && self.state != DaemonState::Crit
+            && !(smart && self.esports_restored)
+        {
             crate::bypass::apply_for(&self.current_game);
         }
 
@@ -403,6 +409,7 @@ impl AutoDaemon {
             if !self.standby_active && since.elapsed() >= Duration::from_secs(20) {
                 self.standby_active = true;
                 log_line("standby: screen off 20s in-game, restoring stock floors");
+                let _ = crate::bypass::release();
                 let _ = restore_all();
                 crate::priority::restore();
             }

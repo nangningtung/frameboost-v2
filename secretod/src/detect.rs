@@ -390,15 +390,15 @@ impl GameDetector {
         {
             return Some(true);
         }
-        // Cepat tolak jika ini jelas-jelas sistem/launcher
-        if Self::is_system_pkg(pkg) {
-            return Some(false);
-        }
         // Negative cache: don't re-probe a known non-game within TTL.
-        if let Some(at) = self.neg_cache.get(&pkg.to_string()) {
+        if let Some(at) = self.neg_cache.get(pkg) {
             if at.elapsed() < Duration::from_secs(60) {
                 return Some(false);
             }
+        }
+        // Cepat tolak jika ini jelas-jelas sistem/launcher
+        if Self::is_system_pkg(pkg) {
+            return Some(false);
         }
         None // Belum terdaftar, perlu auto-learn
     }
@@ -493,6 +493,9 @@ impl GameDetector {
             return true;
         }
 
+        // Remember the negative result so the next ticks don't fork dumpsys/ps
+        // for an ordinary app (browser, chat, launcher) every tick.
+        self.neg_cache.insert(pkg.to_string(), Instant::now());
         false
     }
 

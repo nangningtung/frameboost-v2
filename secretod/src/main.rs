@@ -106,7 +106,7 @@ static HEADS_UP_CACHE: Mutex<Option<(bool, Instant)>> = Mutex::new(None);
 /// throttle in `take_snapshot` always pass, so every console poll spawned a
 /// binder FPS read AND fed `session::sample` with `age_ms == 0`, double-counting
 /// frames/jank and CSV rows.
-static IPC_FPS: Mutex<Option<(Option<fps::FpsReport>, Instant)>> = Mutex::new(None);
+static IPC_FPS: Mutex<Option<(Option<fps::FpsReport>, Instant, String)>> = Mutex::new(None);
 
 /// Package names arriving over IPC end up in JSON and on the profile file, so
 /// reject anything that is not a plain Android package id.
@@ -120,11 +120,11 @@ fn valid_pkg(pkg: &str) -> bool {
 }
 
 fn with_ipc_fps<R>(
-    f: impl FnOnce(&mut Option<fps::FpsReport>, &mut Instant) -> R,
+    f: impl FnOnce(&mut Option<fps::FpsReport>, &mut Instant, &mut String) -> R,
 ) -> R {
     let mut guard = IPC_FPS.lock().unwrap_or_else(|e| e.into_inner());
-    let entry = guard.get_or_insert_with(|| (None, Instant::now()));
-    f(&mut entry.0, &mut entry.1)
+    let entry = guard.get_or_insert_with(|| (None, Instant::now(), String::new()));
+    f(&mut entry.0, &mut entry.1, &mut entry.2)
 }
 
 pub fn set_heads_up_cache(blocked: bool) {
@@ -424,9 +424,21 @@ fn take_snapshot(
     active_pkg: &str,
     last_fps: &mut Option<fps::FpsReport>,
     last_fps_time: &mut Instant,
+    last_fps_pkg: &mut String,
 ) -> Snapshot {
     let is_g = !active_pkg.is_empty();
     let st_str = DaemonState::from_u8(state).as_str().to_string();
+
+    // A cached reading belongs to the package it was measured for. Switching
+    // games must not report (or record) the previous game's FPS.
+    if *last_fps_pkg != active_pkg {
+        *last_fps = None;
+        *last_fps_time = Instant::now()
+            .checked_sub(Duration::from_millis(1000))
+            .unwrap_or_else(Instant::now);
+        last_fps_pkg.clear();
+        last_fps_pkg.push_str(active_pkg);
+    }
 
     let fps_rep = if is_g {
         // ponytail: throttle fps measurement to 1s to prevent RenderThread binder stalls
@@ -526,8 +538,8 @@ fn handle_client(
 
     let response = if req == "snapshot" {
         let active_pkg = game_sink.read().unwrap().clone();
-        serde_json::to_string(&with_ipc_fps(|last_fps, last_fps_time| {
-            take_snapshot(start, &detector, current_st, &active_pkg, last_fps, last_fps_time)
+        serde_json::to_string(&with_ipc_fps(|last_fps, last_fps_time, last_fps_pkg| {
+            take_snapshot(start, &detector, current_st, &active_pkg, last_fps, last_fps_time, last_fps_pkg)
         }))
         .unwrap_or_default()
     } else if req == "modules_get" {
@@ -701,7 +713,15 @@ fn handle_client(
         let v = if val.trim() == "1" || val.trim().eq_ignore_ascii_case("true") { "0" } else { "1" };
         let res = std::fs::write("/sys/class/power_supply/battery/charging_enabled", v);
         match res {
-            Ok(_) => format!(r#"{{"status":"ok","bypass":{}}}"#, v == "0"),
+            Ok(_) => {
+                // A manual toggle takes ownership back from the daemon: turning
+                // charging on releases its claim; turning bypass on is the
+                // user's, so the daemon must not later flip it back.
+                if v == "1" {
+                    crate::bypass::disown();
+                }
+                format!(r#"{{"status":"ok","bypass":{}}}"#, v == "0")
+            }
             Err(e) => format!(r#"{{"status":"error","message":"{}"}}"#, e),
         }
     } else if let Some(rest) = req.strip_prefix("apply_preset ") {
@@ -1187,12 +1207,14 @@ fn main() {
     let snap_game = game_sink.clone();
     let snap_det = detector.clone();
     thread::spawn(move || {
-        let mut last_fps: Option<fps::FpsReport> = None;
-        let mut last_fps_time = Instant::now();
         while snap_run.load(Ordering::Relaxed) {
             let st = snap_state.load(Ordering::Relaxed);
             let active_pkg = snap_game.read().unwrap().clone();
-            let snap = take_snapshot(start, &snap_det, st, &active_pkg, &mut last_fps, &mut last_fps_time);
+            // Share the single FPS cache with the IPC `snapshot` route so only
+            // one SurfaceFlinger poller and one session sample per second run.
+            let snap = with_ipc_fps(|last_fps, last_fps_time, last_fps_pkg| {
+                take_snapshot(start, &snap_det, st, &active_pkg, last_fps, last_fps_time, last_fps_pkg)
+            });
             if let Ok(json) = serde_json::to_string(&snap) {
                 let _ = fs::write(SNAPSHOT_FILE, &json);
             }

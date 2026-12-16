@@ -54,6 +54,10 @@ static APPLY_LOCK: Mutex<()> = Mutex::new(());
 
 static ACTIVE: Mutex<Option<Active>> = Mutex::new(None);
 
+/// Serialises session starts so two concurrent `start` calls cannot both see
+/// "no active session" and interleave their finish/create steps.
+static START_LOCK: Mutex<()> = Mutex::new(());
+
 struct Active {
     pkg: String,
     preset: String,
@@ -265,6 +269,7 @@ pub fn start(pkg: &str, preset: &str) -> bool {
     if pkg.is_empty() {
         return false;
     }
+    let _start_guard = START_LOCK.lock().unwrap();
     let already = {
         let g = ACTIVE.lock().unwrap();
         g.as_ref().map(|a| a.pkg == pkg).unwrap_or(false)
@@ -804,11 +809,11 @@ impl Recorder {
             for (ms, cnt) in &rep.hist {
                 *self.hist.entry(*ms).or_insert(0) += *cnt;
             }
-        }
-        if let Some(fps) = rep.fps {
-            if fps > 0.0 {
-                self.fps_sum += fps;
-                self.fps_n += 1;
+            if let Some(fps) = rep.fps {
+                if fps > 0.0 {
+                    self.fps_sum += fps;
+                    self.fps_n += 1;
+                }
             }
         }
         self.max_temp_mc = self.max_temp_mc.max(temp_mc);
@@ -1126,7 +1131,10 @@ fn apply_retention() {
     let mut bytes = 0u64;
     for e in entries {
         let too_many = kept >= RETENTION_MAX_SESSIONS;
-        let too_big = kept > 0 && bytes.saturating_add(e.size) > RETENTION_MAX_BYTES;
+        // `kept > 0` normally protects the newest export from being deleted,
+        // but a single export larger than the cap must still go once a newer
+        // one has been kept (otherwise the budget can never be enforced).
+        let too_big = bytes.saturating_add(e.size) > RETENTION_MAX_BYTES && (kept > 0 || e.size > RETENTION_MAX_BYTES);
         if too_many || too_big {
             let _ = export_delete(&e.stem);
         } else {

@@ -1431,8 +1431,11 @@
     ctx.fillText(`${Math.round(tMax)}s`, padL + plotW, h - 3);
   }
 
+  let exportChartSeq = 0;
+
   async function openExportChart(stem) {
     if (!stem) return;
+    const seq = ++exportChartSeq;
     exportModal?.classList.remove("hidden");
     const titleEl = document.getElementById("export-modal-title");
     if (titleEl) titleEl.textContent = stem;
@@ -1441,6 +1444,7 @@
     const emptyEl = document.getElementById("export-empty");
     emptyEl?.classList.add("hidden");
     const raw = await sendSocketCmd(`session_export_series ${stem}`);
+    if (seq !== exportChartSeq) return; // sudah ada permintaan yang lebih baru
     const j = parseCmdResult(raw);
     if (!j || String(j.status || "").toLowerCase() !== "ok") {
       exportChartData = null;

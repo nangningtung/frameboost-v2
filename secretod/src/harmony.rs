@@ -8,6 +8,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -537,10 +538,18 @@ fn scan_logs(module_dir: &Path, config_dir: &Path, now: SystemTime) -> (u32, u64
                     found = true;
                 }
             }
-            // Read at most the tail of the file (64 KiB) to bound cost.
-            let data = fs::read(&p).unwrap_or_default();
-            let start = data.len().saturating_sub(64 * 1024);
-            let text = String::from_utf8_lossy(&data[start..]);
+            // Read at most the tail of the file (64 KiB) to bound cost, without
+            // loading a potentially huge log into memory first.
+            let mut tail = Vec::new();
+            if let Ok(mut f) = fs::File::open(&p) {
+                let len = meta.len();
+                let start = len.saturating_sub(64 * 1024);
+                if start > 0 && f.seek(SeekFrom::Start(start)).is_err() {
+                    continue;
+                }
+                let _ = f.take(64 * 1024).read_to_end(&mut tail);
+            }
+            let text = String::from_utf8_lossy(&tail);
             for line in text.lines() {
                 if is_error_line(line) {
                     errors += 1;
@@ -579,6 +588,9 @@ fn read_mode_file(path: &Path) -> String {
     }
     "coexist".to_string()
 }
+
+/// Previous per-pid CPU tick counters shared between harmony scans.
+static CPU_PREV: Mutex<Option<HashMap<i32, (u64, Instant)>>> = Mutex::new(None);
 
 fn scan_roots(modules_dir: &Path, proc_root: &Path, config_root: &Path, mode: &str) -> HarmonyReport {
     let now_sys = SystemTime::now();
@@ -656,7 +668,13 @@ fn scan_roots(modules_dir: &Path, proc_root: &Path, config_root: &Path, mode: &s
         }
     }
 
-    let mut cpu_prev: HashMap<i32, (u64, Instant)> = HashMap::new();
+    // Persist previous CPU tick counters across scans so cpu_pct is meaningful;
+    // a per-scan map would always take the "first sighting" branch and report 0.
+    let mut cpu_prev: HashMap<i32, (u64, Instant)> = {
+        let mut guard = CPU_PREV.lock().unwrap();
+        guard.take().unwrap_or_default()
+    };
+    let mut seen_pids: HashSet<i32> = HashSet::new();
     let mut healths: Vec<ModuleHealth> = Vec::new();
     for (idx, info) in infos.iter_mut().enumerate() {
         let reg = module_dirs[idx].2;
@@ -669,6 +687,7 @@ fn scan_roots(modules_dir: &Path, proc_root: &Path, config_root: &Path, mode: &s
         for (pid, comm, rss, ticks) in procs_for_mod {
             pids.push(*pid);
             rss_total += *rss;
+            seen_pids.insert(*pid);
             cpu_total += cpu_percent(*pid, *ticks, &mut cpu_prev, now_inst);
             if seen_names.insert(comm.clone()) {
                 names.push(comm.clone());
@@ -877,6 +896,11 @@ fn scan_roots(modules_dir: &Path, proc_root: &Path, config_root: &Path, mode: &s
             _ => summary.unknown += 1,
         }
     }
+
+    // Drop tick counters for processes that exited, then publish this scan's
+    // counters for the next one.
+    cpu_prev.retain(|pid, _| seen_pids.contains(pid));
+    *CPU_PREV.lock().unwrap() = Some(cpu_prev);
 
     HarmonyReport {
         mode: mode.to_string(),

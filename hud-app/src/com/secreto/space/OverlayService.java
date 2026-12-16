@@ -53,6 +53,13 @@ public class OverlayService extends Service {
     private static final int PANEL_MARGIN_DP = 6;
     private static final long IDLE_FADE_DELAY_MS = 3000L;
     private static final float IDLE_FADE_ALPHA = 0.32f;
+    // When the overlay is hidden (not over a game) the daemon does not need
+    // fresh snapshot data every tick. Slow the poll to ≥1000 ms and skip the
+    // per-tick IPC fg + snapshot read so we don't hammer the daemon over
+    // IPC while the launcher or another app is in foreground. Return to
+    // 200 ms as soon as the overlay is shown again.
+    private static final long HIDDEN_TICK_INTERVAL_MS = 1000L;
+    private static final long VISIBLE_TICK_INTERVAL_MS = 200L;
 
     private WindowManager windowManager;
     private View overlayRoot;
@@ -1972,7 +1979,7 @@ public class OverlayService extends Service {
             updateGosButton();
         }
 
-        if (data.headsUpBlocked != dndEnabled) {
+        if (data.hasHeadsUpBlocked && data.headsUpBlocked != dndEnabled) {
             dndEnabled = data.headsUpBlocked;
             getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                     .edit().putBoolean("gaming_dnd", dndEnabled).apply();

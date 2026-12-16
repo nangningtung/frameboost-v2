@@ -20,6 +20,9 @@ const USB_ONLINE: &str = "/sys/class/power_supply/usb/online";
 const RECHECK: Duration = Duration::from_secs(3);
 
 static LAST_CHECK: Mutex<Option<Instant>> = Mutex::new(None);
+/// Serialises claim/release so a session ending mid-apply cannot race with the
+/// marker write and leave charging off without an owner.
+static OP_LOCK: Mutex<()> = Mutex::new(());
 
 fn online_flag(path: &str) -> bool {
     read_file(path).trim() == "1"
@@ -76,6 +79,7 @@ pub fn apply_for(pkg: &str) {
         *last = Some(Instant::now());
     }
 
+    let _op = OP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if owned_by().is_some() {
         // Already paused for this session; nothing to do (and never re-enable
         // here, that would bounce the charger every few seconds).
@@ -89,15 +93,27 @@ pub fn apply_for(pkg: &str) {
     if read_file(CHG_ENABLED).trim() == "0" {
         return;
     }
+    // Claim ownership before flipping the node: a crash between the two writes
+    // then leaves a marker that `release`/restore can still undo.
+    write_owned(pkg);
     if fs::write(CHG_ENABLED, "0").is_ok() {
-        write_owned(pkg);
         crate::log_line(&format!("bypass: auto-paused charging for {}", pkg));
+    } else {
+        clear_owned();
     }
+}
+
+/// Drop the daemon's ownership claim without touching the charger node.
+/// Used when the user toggles charging back on by hand.
+pub fn disown() {
+    let _op = OP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    clear_owned();
 }
 
 /// Re-enable charging only when this daemon paused it. Returns true when the
 /// charging state was changed back.
 pub fn release() -> bool {
+    let _op = OP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let Some(pkg) = owned_by() else {
         clear_owned();
         return false;

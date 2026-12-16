@@ -31,6 +31,7 @@ public class SnapshotReader {
         public boolean battBypass = false;
         public boolean gosDisabled = false;
         public boolean headsUpBlocked = false;
+        public boolean hasHeadsUpBlocked = false;
         public boolean hasGos = false;
         public boolean sessionActive = false;
         public long sessionElapsed = 0;
@@ -75,6 +76,10 @@ public class SnapshotReader {
             data.p1LowFps = obj.optDouble("p1_low_fps", 0.0);
             data.gosDisabled = obj.optBoolean("gos_disabled", false);
             data.headsUpBlocked = obj.optBoolean("heads_up_blocked", false);
+            if (obj.has("heads_up_blocked") && !obj.isNull("heads_up_blocked")) {
+                data.headsUpBlocked = obj.optBoolean("heads_up_blocked", false);
+                data.hasHeadsUpBlocked = true;
+            }
             data.hasGos = obj.optBoolean("has_gos", false);
             data.recording = obj.optBoolean("recording", false);
             data.recordPath = obj.optString("record_path", "");
