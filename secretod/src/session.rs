@@ -382,11 +382,11 @@ pub fn sample(rep: &FpsReport, temp_mc: u32, battery: i32, state: &str) {
         for (ms, cnt) in &rep.hist {
             *a.hist.entry(*ms).or_insert(0) += *cnt;
         }
-    }
-    if let Some(fps) = rep.fps {
-        if fps > 0.0 {
-            a.fps_sum += fps;
-            a.fps_n += 1;
+        if let Some(fps) = rep.fps {
+            if fps > 0.0 {
+                a.fps_sum += fps;
+                a.fps_n += 1;
+            }
         }
     }
     a.max_temp_mc = a.max_temp_mc.max(temp_mc);
@@ -978,6 +978,119 @@ pub fn export_read(stem: &str) -> Option<String> {
     compact_json(&raw)
 }
 
+/// Downsampled per-second series for the console's chart. The recorder writes
+/// one row per second; a 30 minute session is 1800 rows, which is pointless to
+/// ship over a line-based socket, so rows are averaged into at most
+/// `SERIES_MAX_POINTS` buckets. Missing values stay `-1` so the UI can skip
+/// them instead of drawing a fake zero.
+pub fn export_series(stem: &str) -> Option<String> {
+    const SERIES_MAX_POINTS: usize = 180;
+    let path = format!("{EXPORT_DIR}/{}.csv", safe_name(stem));
+    let csv = fs::read_to_string(&path).ok()?;
+    let mut lines = csv.lines();
+    let header = lines.next().unwrap_or("");
+    let names: Vec<&str> = header.split(',').map(|s| s.trim()).collect();
+    let col = |n: &str| names.iter().position(|x| *x == n).unwrap_or(usize::MAX);
+    let (t_i, fps_i, ft_i, jank_i, temp_i, bat_i, state_i) = (
+        col("t"),
+        col("fps"),
+        col("ft_avg"),
+        col("jank_pct"),
+        col("cpu_temp"),
+        col("bat_lvl"),
+        col("state"),
+    );
+    let mut rows: Vec<(u64, f64, f64, f64, f64, i32, String)> = Vec::new();
+    for line in lines {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let cols: Vec<&str> = line.split(',').collect();
+        let num = |i: usize| -> f64 {
+            cols.get(i)
+                .map(|s| s.trim())
+                .and_then(|s| s.parse::<f64>().ok())
+                .unwrap_or(-1.0)
+        };
+        let state = cols
+            .get(state_i)
+            .map(|s| s.trim().to_ascii_uppercase())
+            .filter(|s| {
+                !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            })
+            .unwrap_or_default();
+        rows.push((
+            num(t_i).max(0.0) as u64,
+            num(fps_i),
+            num(ft_i),
+            num(jank_i),
+            num(temp_i),
+            num(bat_i) as i32,
+            state,
+        ));
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    let bucket = rows.len().div_ceil(SERIES_MAX_POINTS).max(1);
+    let severity = |s: &str| match s {
+        "CRIT" => 4,
+        "WARN" => 3,
+        "GAME" => 2,
+        "IDLE" => 1,
+        _ => 0,
+    };
+    let mut points = Vec::new();
+    for chunk in rows.chunks(bucket) {
+        let avg_of = |f: fn(&(u64, f64, f64, f64, f64, i32, String)) -> f64| -> f64 {
+            let vals: Vec<f64> = chunk.iter().map(f).filter(|v| *v >= 0.0).collect();
+            if vals.is_empty() {
+                -1.0
+            } else {
+                round1(vals.iter().sum::<f64>() / vals.len() as f64)
+            }
+        };
+        let fps = avg_of(|r| r.1);
+        let ft = avg_of(|r| r.2);
+        let jank = avg_of(|r| r.3);
+        let temp = avg_of(|r| r.4);
+        let bats: Vec<i32> = chunk.iter().map(|r| r.5).filter(|v| *v >= 0).collect();
+        let bat = if bats.is_empty() {
+            -1
+        } else {
+            (bats.iter().sum::<i32>() as f64 / bats.len() as f64).round() as i32
+        };
+        // The worst thermal state inside the bucket is what the user needs to
+        // see; an average would hide a CRIT second.
+        let state = chunk
+            .iter()
+            .map(|r| r.6.as_str())
+            .max_by_key(|s| severity(s))
+            .unwrap_or("")
+            .to_string();
+        points.push(serde_json::json!({
+            "t": chunk.first().map(|r| r.0).unwrap_or(0),
+            "fps": fps,
+            "ft": ft,
+            "jank": jank,
+            "temp": temp,
+            "bat": bat,
+            "state": state,
+        }));
+    }
+    let duration = rows.iter().map(|r| r.0).max().unwrap_or(0);
+    Some(
+        serde_json::json!({
+            "status": "ok",
+            "stem": safe_name(stem),
+            "duration_s": duration,
+            "samples": rows.len(),
+            "points": points,
+        })
+        .to_string(),
+    )
+}
+
 /// Parse a JSON document and re-emit it on one line, safe for the line-based
 /// IPC channel.
 fn compact_json(raw: &str) -> Option<String> {
@@ -1304,6 +1417,9 @@ pub fn record_status() -> RecordStatus {
 
 pub fn finish(reason: &str) -> Option<SessionReport> {
     let mut active = ACTIVE.lock().unwrap().take()?;
+    // Only re-enables charging when this daemon paused it for auto-bypass; a
+    // manual bypass is left untouched.
+    let _ = crate::bypass::release();
     let slept = wake_all();
     crate::render::restore();
     let ended_at = epoch();
@@ -1378,6 +1494,7 @@ pub fn recover() -> Option<String> {
         return None;
     }
     let woke = wake_all();
+    let _ = crate::bypass::release();
     crate::render::restore();
     crate::priority::restore();
     *ACTIVE.lock().unwrap() = None;

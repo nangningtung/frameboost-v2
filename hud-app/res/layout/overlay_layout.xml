@@ -132,8 +132,9 @@
 
                 <TextView
                     android:id="@+id/btn_close_panel"
+                    android:contentDescription="Tutup panel"
                     android:layout_width="44dp"
-                    android:layout_height="44dp"
+                    android:layout_height="48dp"
                     android:background="@drawable/bg_icon_button"
                     android:gravity="center"
                     android:text="✕"
@@ -487,6 +488,7 @@
 
                     <Button
                         android:id="@+id/btn_quick_dnd"
+                    android:contentDescription="Toggle fokus DND"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:background="@drawable/bg_segment_active"
@@ -515,6 +517,7 @@
 
                     <Button
                         android:id="@+id/btn_quick_bypass"
+                    android:contentDescription="Toggle bypass charging"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_marginEnd="4dp"
@@ -537,6 +540,7 @@
 
                     <Button
                         android:id="@+id/btn_quick_gos"
+                    android:contentDescription="Toggle blokir GOS"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_marginStart="4dp"
@@ -577,6 +581,7 @@
 
                     <Button
                         android:id="@+id/btn_capture_screenshot"
+                    android:contentDescription="Tangkap layar"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_marginEnd="4dp"
@@ -596,6 +601,7 @@
 
                     <Button
                         android:id="@+id/btn_capture_record"
+                    android:contentDescription="Rekam video"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_marginStart="4dp"
@@ -617,12 +623,13 @@
                 <!-- Record quality preset: bitrate ladder ala ROR (fps mengikuti panel) -->
                 <LinearLayout
                     android:layout_width="match_parent"
-                    android:layout_height="44dp"
+                    android:layout_height="48dp"
                     android:layout_marginTop="6dp"
                     android:orientation="horizontal">
 
                     <Button
                         android:id="@+id/btn_rec_lite"
+                    android:contentDescription="Kualitas rekam ringan"
                         android:layout_width="0dp"
                         android:layout_height="match_parent"
                         android:layout_marginEnd="4dp"
@@ -639,6 +646,7 @@
 
                     <Button
                         android:id="@+id/btn_rec_std"
+                    android:contentDescription="Kualitas rekam standar"
                         android:layout_width="0dp"
                         android:layout_height="match_parent"
                         android:layout_marginEnd="4dp"
@@ -656,6 +664,7 @@
 
                     <Button
                         android:id="@+id/btn_rec_high"
+                    android:contentDescription="Kualitas rekam tinggi"
                         android:layout_width="0dp"
                         android:layout_height="match_parent"
                         android:layout_marginStart="4dp"
@@ -685,7 +694,7 @@
 
                 <LinearLayout
                     android:layout_width="match_parent"
-                    android:layout_height="44dp"
+                    android:layout_height="48dp"
                     android:layout_marginTop="4dp"
                     android:background="@drawable/bg_segment_track"
                     android:orientation="horizontal"
@@ -693,6 +702,7 @@
 
                     <Button
                         android:id="@+id/btn_preset_battery"
+                    android:contentDescription="Preset Eco"
                         android:layout_width="0dp"
                         android:layout_height="match_parent"
                         android:layout_weight="1"
@@ -710,6 +720,7 @@
 
                     <Button
                         android:id="@+id/btn_preset_balanced"
+                    android:contentDescription="Preset Balanced"
                         android:layout_width="0dp"
                         android:layout_height="match_parent"
                         android:layout_marginStart="4dp"
@@ -728,6 +739,7 @@
 
                     <Button
                         android:id="@+id/btn_preset_perf"
+                    android:contentDescription="Preset Performance"
                         android:layout_width="0dp"
                         android:layout_height="match_parent"
                         android:layout_marginStart="4dp"
@@ -746,6 +758,7 @@
 
                     <Button
                         android:id="@+id/btn_preset_esports"
+                    android:contentDescription="Preset Esports"
                         android:layout_width="0dp"
                         android:layout_height="match_parent"
                         android:layout_marginStart="4dp"
@@ -768,8 +781,9 @@
                 <!-- FLOATING MONITOR Section -->
                 <LinearLayout
                     android:id="@+id/btn_fps_overlay"
+                    android:contentDescription="Overlay FPS di layar"
                     android:layout_width="match_parent"
-                    android:layout_height="44dp"
+                    android:layout_height="48dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
@@ -796,7 +810,7 @@
 
                 <LinearLayout
                     android:layout_width="match_parent"
-                    android:layout_height="44dp"
+                    android:layout_height="48dp"
                     android:layout_marginTop="4dp"
                     android:background="@drawable/bg_segment_track"
                     android:orientation="horizontal"
@@ -804,6 +818,7 @@
 
                     <Button
                         android:id="@+id/btn_type_off"
+                    android:contentDescription="Sembunyikan HUD"
                         android:layout_width="0dp"
                         android:layout_height="match_parent"
                         android:layout_weight="1"
@@ -821,6 +836,7 @@
 
                     <Button
                         android:id="@+id/btn_type_compact"
+                    android:contentDescription="Mode HUD compact"
                         android:layout_width="0dp"
                         android:layout_height="match_parent"
                         android:layout_marginStart="4dp"
@@ -839,6 +855,7 @@
 
                     <Button
                         android:id="@+id/btn_type_detail"
+                    android:contentDescription="Mode HUD detail"
                         android:layout_width="0dp"
                         android:layout_height="match_parent"
                         android:layout_marginStart="4dp"
@@ -857,6 +874,7 @@
 
                     <Button
                         android:id="@+id/btn_type_full"
+                    android:contentDescription="Mode HUD lengkap"
                         android:layout_width="0dp"
                         android:layout_height="match_parent"
                         android:layout_marginStart="4dp"

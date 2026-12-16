@@ -4057,3 +4057,55 @@ body {
   border-color: var(--line-strong);
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
 }
+/* v0.1.10: offline session chart + auto-bypass */
+.export-modal-sheet {
+  max-height: 86vh;
+  overflow-y: auto;
+  gap: 10px;
+}
+.export-summary {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-mid);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.export-summary b {
+  color: var(--text);
+  font-weight: 600;
+}
+.export-chart-wrap {
+  width: 100%;
+  height: 190px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--line);
+  padding: 6px;
+  box-sizing: border-box;
+}
+.export-chart {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.export-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 11px;
+  color: var(--text-mid);
+}
+.export-legend .lg-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.export-legend .lg-dot {
+  width: 10px;
+  height: 3px;
+  border-radius: 2px;
+  display: inline-block;
+}
+.export-legend .lg-warn { background: #f2b34c; }
+.export-legend .lg-crit { background: #f26c6c; }

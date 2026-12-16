@@ -1,4 +1,4 @@
-use serde::Serialize;
+﻿use serde::Serialize;
 use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 mod apply;
 mod apps;
 mod binder;
+mod bypass;
 mod capture;
 mod daemon;
 mod detect;
@@ -106,6 +107,17 @@ static HEADS_UP_CACHE: Mutex<Option<(bool, Instant)>> = Mutex::new(None);
 /// binder FPS read AND fed `session::sample` with `age_ms == 0`, double-counting
 /// frames/jank and CSV rows.
 static IPC_FPS: Mutex<Option<(Option<fps::FpsReport>, Instant)>> = Mutex::new(None);
+
+/// Package names arriving over IPC end up in JSON and on the profile file, so
+/// reject anything that is not a plain Android package id.
+fn valid_pkg(pkg: &str) -> bool {
+    !pkg.is_empty()
+        && pkg.len() <= 128
+        && pkg.contains('.')
+        && pkg
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_')
+}
 
 fn with_ipc_fps<R>(
     f: impl FnOnce(&mut Option<fps::FpsReport>, &mut Instant) -> R,
@@ -487,9 +499,27 @@ fn handle_client(
     game_sink: Arc<RwLock<String>>,
     detector: Arc<RwLock<GameDetector>>,
 ) {
-    let mut buf = [0u8; 1024];
-    let n = stream.read(&mut buf).unwrap_or(0);
-    let req = String::from_utf8_lossy(&buf[..n]);
+    // Read the full request up to newline/EOF, capped at 16 KiB, with a 1 s
+    // read timeout so a silent client cannot park a detached thread forever.
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(1)));
+    let mut buf = Vec::with_capacity(256);
+    let mut tmp = [0u8; 1024];
+    loop {
+        match stream.read(&mut tmp) {
+            Ok(0) => break, // EOF
+            Ok(n) => {
+                buf.extend_from_slice(&tmp[..n]);
+                if buf.len() >= 16 * 1024 {
+                    break;
+                }
+                if tmp[..n].iter().any(|b| *b == b'\n') {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    let req = String::from_utf8_lossy(&buf);
     let req = req.trim();
 
     let current_st = state_sink.load(Ordering::Relaxed);
@@ -789,6 +819,11 @@ fn handle_client(
             arg,
             serde_json::to_string(&entries).unwrap_or_default()
         )
+    } else if let Some(stem) = req.strip_prefix("session_export_series ") {
+        match crate::session::export_series(stem.trim()) {
+            Some(raw) => raw,
+            None => r#"{"status":"error","message":"Export not found"}"#.to_string(),
+        }
     } else if let Some(stem) = req.strip_prefix("session_export ") {
         match crate::session::export_read(stem.trim()) {
             Some(raw) => raw,
@@ -958,6 +993,43 @@ fn handle_client(
                 let bypass = chg.trim() == "0";
                 format!(r#"{{"status":"ok","bypass":{}}}"#, bypass)
             }
+            r if r == "get_auto_bypass" || r.starts_with("get_auto_bypass ") => {
+                let pkg = req
+                    .strip_prefix("get_auto_bypass ")
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if !valid_pkg(&pkg) {
+                    r#"{"status":"error","message":"Invalid package"}"#.to_string()
+                } else {
+                    format!(
+                        r#"{{"status":"ok","pkg":"{}","auto_bypass":{}}}"#,
+                        pkg,
+                        crate::profile::GameProfile::auto_bypass_for(&pkg)
+                    )
+                }
+            }
+            r if r == "set_auto_bypass" || r.starts_with("set_auto_bypass ") => {
+                let rest = req.strip_prefix("set_auto_bypass ").unwrap_or("").trim();
+                let mut parts = rest.split_whitespace();
+                let pkg = parts.next().unwrap_or("").trim().to_string();
+                let on = matches!(parts.next().map(|s| s.trim().to_ascii_lowercase()), Some(ref v) if v == "1" || v == "true" || v == "on");
+                if !valid_pkg(&pkg) {
+                    r#"{"status":"error","message":"Invalid package"}"#.to_string()
+                } else {
+                    match crate::profile::GameProfile::set_auto_bypass(&pkg, on) {
+                        Ok(_) => format!(
+                            r#"{{"status":"ok","pkg":"{}","auto_bypass":{}}}"#,
+                            pkg, on
+                        ),
+                        Err(e) => format!(r#"{{"status":"error","message":"{}"}}"#, e),
+                    }
+                }
+            }
+            "get_bypass_owned" => match crate::bypass::owned_by() {
+                Some(p) => format!(r#"{{"status":"ok","owned":true,"pkg":"{}"}}"#, p),
+                None => r#"{"status":"ok","owned":false,"pkg":""}"#.to_string(),
+            },
             "restore_all" => {
                 // Same contract as the console's End session: wake the apps,
                 // close the session and pause the current game, otherwise
@@ -994,6 +1066,7 @@ fn handle_client(
                 // recording (and hold a stale pid file) long after the daemon
                 // is gone, so shut it down before restoring the platform.
                 crate::capture::stop_if_recording("shutdown");
+                let _ = crate::bypass::release();
                 let _ = restore_all();
                 r#"{"status":"ok","message":"shutting down"}"#.to_string()
             }
@@ -1024,6 +1097,7 @@ fn main() {
     if std::env::args().any(|a| a == "--restore") {
         // Never leave an orphaned screenrecord behind on the recovery path.
         crate::capture::stop_if_recording("restore");
+        let _ = crate::bypass::release();
         let _ = crate::session::recover();
         if let Some(msg) = crate::render::recover() {
             log_line(&msg);
@@ -1085,7 +1159,7 @@ fn main() {
     let game_sink = Arc::new(RwLock::new(String::new()));
     let detector = Arc::new(RwLock::new(GameDetector::new()));
 
-    log_line(&format!("Secreto Space daemon v0.1.9 started (pid={})", std::process::id()));
+    log_line(&format!("Secreto Space daemon v0.1.10 started (pid={})", std::process::id()));
 
     // 0. Install the powercfg contract (Scene/upref-style external UI).
     crate::powercfg::setup();
@@ -1150,3 +1224,4 @@ fn main() {
     let _ = restore_all();
     let _ = fs::remove_file(SOCK_PATH);
 }
+

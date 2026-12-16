@@ -360,6 +360,13 @@ impl AutoDaemon {
             }
         }
 
+        // Auto-bypass: when this game asks for it and the charger is plugged in,
+        // pause charging for the session. Throttled internally and only ever
+        // acts once per session; a manual bypass is never claimed.
+        if in_game && !paused && !self.current_game.is_empty() && !self.standby_active {
+            crate::bypass::apply_for(&self.current_game);
+        }
+
         // ESPORTS closed-loop ceiling: one decision per tick while the game is
         // in front. Handles rung moves and emergency restore; an emergency
         // latch keeps the session suppressed until the controller climbs out.

@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
+use std::time::{Duration, Instant};
 use std::io::Write;
 use std::path::Path;
 
@@ -68,6 +69,10 @@ pub struct GameDetector {
     manual_games: HashSet<String>,
     auto_games: HashSet<String>,
     disabled_games: HashSet<String>,
+    /// Negative cache: pkg -> instant when it was last proven NOT a game.
+    /// Prevents 4x/sec dumpsys/cmd-game/pidof forays while any non-game app
+    /// (browser, WA, IG, ...) stays foreground. TTL 60 s.
+    neg_cache: HashMap<String, Instant>,
 }
 
 static FG_CACHE: std::sync::Mutex<Option<(std::time::Instant, String)>> =
@@ -96,6 +101,7 @@ impl GameDetector {
             manual_games: manual,
             auto_games: auto,
             disabled_games: disabled,
+            neg_cache: HashMap::new(),
         }
     }
 
@@ -388,6 +394,12 @@ impl GameDetector {
         if Self::is_system_pkg(pkg) {
             return Some(false);
         }
+        // Negative cache: don't re-probe a known non-game within TTL.
+        if let Some(at) = self.neg_cache.get(&pkg.to_string()) {
+            if at.elapsed() < Duration::from_secs(60) {
+                return Some(false);
+            }
+        }
         None // Belum terdaftar, perlu auto-learn
     }
 
@@ -444,6 +456,12 @@ impl GameDetector {
     /// 5. cmd game list-modes (Android 12-16 GameManager)
     pub fn is_game(&mut self, pkg: &str) -> bool {
         if let Some(res) = self.is_game_fast(pkg) {
+            if !res {
+                self.neg_cache.insert(pkg.to_string(), Instant::now());
+            } else {
+                // Proven a game: drop any stale negative entry so it can re-learn.
+                self.neg_cache.remove(pkg);
+            }
             return res;
         }
 

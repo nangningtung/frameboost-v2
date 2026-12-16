@@ -404,6 +404,10 @@ public class OverlayService extends Service {
         @Override
         public void run() {
             if (!running) return;
+            // While the overlay is hidden (launcher / another app) there is
+            // nothing to draw, so poll slowly instead of opening the socket
+            // five times a second. Visible states keep the 200 ms cadence.
+            final long tickMs = (state == OverlayState.HIDDEN) ? 750L : 200L;
             if (!teleChecking) {
                 teleChecking = true;
                 SnapshotReader.SnapshotData data = null;
@@ -462,7 +466,7 @@ public class OverlayService extends Service {
                 });
             }
             // Unconditional repost: no exception or hiccup can break the chain.
-            teleHandler.postDelayed(this, 200);
+            teleHandler.postDelayed(this, tickMs);
         }
     };
 

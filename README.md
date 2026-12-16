@@ -1,4 +1,4 @@
-# Secreto Space 0.1.9 (Samsung Galaxy A50)
+# Secreto Space 0.1.10 (Samsung Galaxy A50)
 
 > **Catatan:** UI aktif adalah WebUI di `module-src/webroot` (dibundel ke
 > `hud-app/`). UI native lama (`manager/`) dan eksperimen HUD Zygisk
@@ -31,6 +31,7 @@ This module is device locked on purpose. `customize.sh` aborts the install and
   - `PERFORMANCE`: GPU Booster 572 MHz, CPU0 1.118 GHz, CPU4 1.664 GHz
   - `ESPORTS`: GPU Booster 683 MHz, CPU0 1.534 GHz, CPU4 1.768 GHz (ceiling capped at 1.898 GHz)
 - **Auto BBR**: TCP congestion control switched during online sessions.
+- **Auto-bypass charging (per game)**: optional toggle per game; while the game session is active the daemon pauses battery charging (`charging_enabled=0`) so the phone runs straight from the charger and stays cooler. Ownership is tracked in `bypass_owned` so it only re-enables charging it paused itself and never undoes a manual bypass.
 - **In-game bubble and side panel**: snaps to the nearest edge, opens a cockpit with
   real FPS, GPU/CPU clocks, BBR, battery, quick actions and the preset switcher.
 - **Honest telemetry**: FPS comes from SurfaceFlinger `--timestats` per layer, with
@@ -59,6 +60,7 @@ This module is device locked on purpose. `customize.sh` aborts the install and
 - **Session export**: per-second CSV plus atomic JSON summary (30 s minimum), 30-session
   / 20 MiB retention, filename in local time, `-1` for missing values, and recovery of
   an interrupted recording into an `incomplete:true` export.
+- **Session chart**: the Export view draws an in-console FPS / temperature / battery chart from the session CSV instead of only downloading the file.
 - **Safer sleep defaults**: OTP, messaging and payment apps are whitelisted on first
   run; the list stays editable from the console.
 
@@ -102,7 +104,7 @@ powershell -ExecutionPolicy Bypass -File .\build-hud-apk.ps1
 python make-zip.py
 ```
 
-Install `SecretoSpace-v0.1.9-A50.zip` through KernelSU or Magisk Manager.
+Install `SecretoSpace-v0.1.10-A50.zip` through KernelSU or Magisk Manager.
 `deploy-device.ps1` is faster for day-to-day updates and needs root ADB (`su`).
 The ZIP name and the APK version are read from `module-src/module.prop`, so a
 release bump is a one-file edit.

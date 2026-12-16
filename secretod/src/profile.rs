@@ -44,6 +44,10 @@ impl Preset {
 pub struct CustomGameConfig {
     pub preset: String,
     pub auto_bbr: bool,
+    /// Pause charging while the game runs on AC power. `serde(default)` keeps
+    /// every profile file written before this field existed valid.
+    #[serde(default)]
+    pub auto_bypass: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -77,28 +81,63 @@ impl GameProfile {
 
     pub fn save_custom_config(pkg: &str, preset: &str, auto_bbr: bool) -> Result<(), String> {
         let mut configs = Self::load_custom_configs();
+        // Keep an auto-bypass choice the user already made for this game.
+        let auto_bypass = configs.get(pkg).map(|c| c.auto_bypass).unwrap_or(false);
         configs.insert(
             pkg.to_string(),
             CustomGameConfig {
                 preset: preset.to_string(),
                 auto_bbr,
+                auto_bypass,
             },
         );
         Self::write_configs(&configs)
     }
 
-    /// Change only the preset, keeping whatever auto-BBR choice the game already has.
+    /// Change only the preset, keeping whatever auto-BBR and auto-bypass choices
+    /// the game already has.
     pub fn save_preset_only(pkg: &str, preset: &str) -> Result<(), String> {
         let mut configs = Self::load_custom_configs();
         let auto_bbr = configs
             .get(pkg)
             .map(|c| c.auto_bbr)
             .unwrap_or_else(|| Self::default_preset_for(pkg).1);
+        let auto_bypass = configs.get(pkg).map(|c| c.auto_bypass).unwrap_or(false);
         configs.insert(
             pkg.to_string(),
             CustomGameConfig {
                 preset: preset.to_string(),
                 auto_bbr,
+                auto_bypass,
+            },
+        );
+        Self::write_configs(&configs)
+    }
+
+    /// Read the per-game auto-bypass choice (default false).
+    pub fn auto_bypass_for(pkg: &str) -> bool {
+        Self::load_custom_configs()
+            .get(pkg)
+            .map(|c| c.auto_bypass)
+            .unwrap_or(false)
+    }
+
+    /// Persist the per-game auto-bypass choice, keeping preset and auto-BBR.
+    pub fn set_auto_bypass(pkg: &str, enabled: bool) -> Result<(), String> {
+        let mut configs = Self::load_custom_configs();
+        let (preset, auto_bbr) = configs
+            .get(pkg)
+            .map(|c| (c.preset.clone(), c.auto_bbr))
+            .unwrap_or_else(|| {
+                let (p, bbr) = Self::default_preset_for(pkg);
+                (p.as_str().to_string(), bbr)
+            });
+        configs.insert(
+            pkg.to_string(),
+            CustomGameConfig {
+                preset,
+                auto_bbr,
+                auto_bypass: enabled,
             },
         );
         Self::write_configs(&configs)

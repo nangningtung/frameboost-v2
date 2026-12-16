@@ -1283,6 +1283,180 @@
     if (body) body.classList.toggle("open", exportsExpanded);
   }
 
+  const exportModal = document.getElementById("export-modal");
+  let exportChartData = null;
+
+  function closeExportModal() {
+    exportModal?.classList.add("hidden");
+  }
+
+  document.getElementById("btn-close-export-modal")?.addEventListener("click", closeExportModal);
+  exportModal?.addEventListener("click", (e) => {
+    if (e.target === exportModal) closeExportModal();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && exportModal && !exportModal.classList.contains("hidden")) {
+      closeExportModal();
+    }
+  });
+
+  function exportSummaryHtml(series, stats) {
+    const parts = [];
+    parts.push(`<span>Durasi <b>${formatDuration(series.duration_s || 0)}</b></span>`);
+    parts.push(`<span>Contoh data <b>${series.samples || 0}</b></span>`);
+    if (stats.fpsMin != null) {
+      parts.push(`<span>FPS min <b>${stats.fpsMin}</b></span>`);
+      parts.push(`<span>rata² <b>${stats.fpsAvg}</b></span>`);
+      parts.push(`<span>maks <b>${stats.fpsMax}</b></span>`);
+    }
+    if (stats.tempMax != null) {
+      parts.push(`<span>Suhu maks <b>${stats.tempMax}°C</b></span>`);
+    }
+    return parts.join("");
+  }
+
+  function drawExportChart(series) {
+    const canvas = document.getElementById("export-chart");
+    const emptyEl = document.getElementById("export-empty");
+    if (!canvas) return;
+    const points = Array.isArray(series.points) ? series.points : [];
+    const fpsVals = points.map((p) => p.fps).filter((v) => typeof v === "number" && v > 0);
+    const tempVals = points.map((p) => p.temp).filter((v) => typeof v === "number" && v > 0);
+    if (points.length < 2) {
+      emptyEl?.classList.remove("hidden");
+      canvas.style.display = "none";
+      return;
+    }
+    emptyEl?.classList.add("hidden");
+    canvas.style.display = "block";
+
+    const stats = {
+      fpsMin: fpsVals.length ? Math.round(Math.min(...fpsVals)) : null,
+      fpsMax: fpsVals.length ? Math.round(Math.max(...fpsVals)) : null,
+      fpsAvg: fpsVals.length
+        ? Math.round(fpsVals.reduce((a, b) => a + b, 0) / fpsVals.length)
+        : null,
+      tempMax: tempVals.length ? Math.round(Math.max(...tempVals) * 10) / 10 : null,
+    };
+    const summaryEl = document.getElementById("export-summary");
+    if (summaryEl) summaryEl.innerHTML = exportSummaryHtml(series, stats);
+    const legendEl = document.getElementById("export-legend");
+    if (legendEl) {
+      legendEl.innerHTML =
+        '<span class="lg-item"><span class="lg-dot" style="background:var(--accent)"></span>FPS</span>' +
+        '<span class="lg-item"><span class="lg-dot lg-warn"></span>Suhu CPU</span>' +
+        '<span class="lg-item"><span class="lg-dot lg-crit"></span>Throttle WARN/CRIT</span>';
+    }
+
+    const dpr = window.devicePixelRatio || 1;
+    const rect = canvas.getBoundingClientRect();
+    const w = Math.max(240, Math.floor(rect.width));
+    const h = Math.max(150, Math.floor(rect.height || 190));
+    if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+      canvas.width = Math.floor(w * dpr);
+      canvas.height = Math.floor(h * dpr);
+    }
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    const padL = 6;
+    const padR = 6;
+    const padT = 8;
+    const padB = 16;
+    const plotW = w - padL - padR;
+    const plotH = h - padT - padB;
+    const tMax = Math.max(1, series.duration_s || points[points.length - 1].t || 1);
+    const fpsMax = Math.max(60, stats.fpsMax || 60);
+    const xOf = (t) => padL + (Math.max(0, t) / tMax) * plotW;
+    const yFps = (v) => padT + plotH - (Math.min(v, fpsMax) / fpsMax) * plotH;
+    const yTemp = (v) => padT + plotH - ((Math.min(95, Math.max(50, v)) - 50) / 45) * plotH;
+
+    // State bands behind the lines.
+    points.forEach((p, i) => {
+      const state = String(p.state || "").toUpperCase();
+      if (state !== "WARN" && state !== "CRIT") return;
+      const x0 = xOf(p.t);
+      const next = points[i + 1];
+      const x1 = next ? xOf(next.t) : padL + plotW;
+      ctx.fillStyle = state === "CRIT" ? "rgba(242,108,108,0.16)" : "rgba(242,179,76,0.13)";
+      ctx.fillRect(x0, padT, Math.max(1, x1 - x0), plotH);
+    });
+
+    // Baseline grid at 30/60 FPS.
+    ctx.strokeStyle = "rgba(255,255,255,0.08)";
+    ctx.lineWidth = 1;
+    [30, 60].forEach((v) => {
+      if (v > fpsMax) return;
+      const y = yFps(v);
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(padL + plotW, y);
+      ctx.stroke();
+    });
+
+    const line = (getY, getV, color, width) => {
+      ctx.beginPath();
+      let started = false;
+      points.forEach((p) => {
+        const v = getV(p);
+        if (typeof v !== "number" || v <= 0) {
+          started = false;
+          return;
+        }
+        const x = xOf(p.t);
+        const y = getY(v);
+        if (!started) {
+          ctx.moveTo(x, y);
+          started = true;
+        } else {
+          ctx.lineTo(x, y);
+        }
+      });
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.lineJoin = "round";
+      ctx.stroke();
+    };
+    line(yTemp, (p) => p.temp, "#f2b34c", 1.4);
+    line(yFps, (p) => p.fps, "#a8c7fa", 2);
+
+    // Time axis labels.
+    ctx.fillStyle = "rgba(230,225,233,0.55)";
+    ctx.font = "10px system-ui, sans-serif";
+    ctx.textBaseline = "bottom";
+    ctx.textAlign = "left";
+    ctx.fillText("0s", padL, h - 3);
+    ctx.textAlign = "right";
+    ctx.fillText(`${Math.round(tMax)}s`, padL + plotW, h - 3);
+  }
+
+  async function openExportChart(stem) {
+    if (!stem) return;
+    exportModal?.classList.remove("hidden");
+    const titleEl = document.getElementById("export-modal-title");
+    if (titleEl) titleEl.textContent = stem;
+    const summaryEl = document.getElementById("export-summary");
+    if (summaryEl) summaryEl.textContent = "Memuat grafik...";
+    const emptyEl = document.getElementById("export-empty");
+    emptyEl?.classList.add("hidden");
+    const raw = await sendSocketCmd(`session_export_series ${stem}`);
+    const j = parseCmdResult(raw);
+    if (!j || String(j.status || "").toLowerCase() !== "ok") {
+      exportChartData = null;
+      if (summaryEl) summaryEl.textContent = "";
+      emptyEl?.classList.remove("hidden");
+      const canvas = document.getElementById("export-chart");
+      if (canvas) canvas.style.display = "none";
+      showToast("Grafik gagal dimuat: " + cmdErrorMessage(raw));
+      return;
+    }
+    exportChartData = j;
+    drawExportChart(j);
+  }
+
+  window.__secretoOpenExport = openExportChart;
+
   async function loadGameExports(pkg) {
     const listEl = document.getElementById("detail-exports");
     const countEl = document.getElementById("detail-export-count");
@@ -1316,32 +1490,8 @@
           .join("");
         // Wire up view/copy buttons.
         listEl.querySelectorAll(".export-view-btn").forEach((btn) => {
-          btn.addEventListener("click", async () => {
-            const stem = btn.dataset.stem;
-            const data = await sendSocketCmd(`session_export ${stem}`);
-            if (data) {
-              try {
-                const parsed = JSON.parse(data);
-                const summary = parsed.summary || {};
-                const samples = typeof parsed.samples === "number"
-                  ? parsed.samples
-                  : (parsed.samples || []).length;
-                alert(
-                  `Export ${stem}\n` +
-                    `Game: ${summary.pkg}\n` +
-                    `Preset: ${summary.preset || "-"}\n` +
-                    `Duration: ${summary.duration_s}s\n` +
-                    `Avg FPS: ${summary.avg_fps != null ? summary.avg_fps : "-"}\n` +
-                    `Samples: ${samples}\n` +
-                    `Max temp: ${summary.max_temp_c || 0}°C` +
-                    (parsed.incomplete ? "\nRecovered from an interrupted recording." : "")
-                );
-              } catch (e) {
-                alert("Export data unreadable.");
-              }
-            } else {
-              alert("Export not found.");
-            }
+          btn.addEventListener("click", () => {
+            openExportChart(btn.dataset.stem || "");
           });
         });
         listEl.querySelectorAll(".export-dl-btn").forEach((btn) => {
@@ -1371,6 +1521,84 @@
   let renderStatus = null;
   let renderScaleSeq = 0;
   let renderScaleLoading = false;
+
+  // Per-game auto-bypass, keyed by package like render scale so a slow reply
+  // cannot paint the toggle of a game the user already left.
+  let autoBypassMap = {};
+  let autoBypassSeq = 0;
+  let autoBypassLoading = false;
+  let autoBypassPkg = "";
+
+  function paintAutoBypass(pkg) {
+    const desc = document.getElementById("bypass-desc");
+    const btn = document.getElementById("btn-detail-autobypass");
+    if (!desc || !btn) return;
+    if (autoBypassLoading) {
+      desc.textContent = "Memuat...";
+      btn.disabled = true;
+      return;
+    }
+    if (autoBypassPkg !== pkg || autoBypassMap[pkg] === undefined) {
+      desc.textContent = "Status belum terbaca";
+      btn.disabled = false;
+      btn.textContent = "Toggle";
+      btn.setAttribute("aria-checked", "false");
+      return;
+    }
+    const on = !!autoBypassMap[pkg];
+    desc.textContent = on
+      ? "Aktif · charging dijeda saat game berjalan & tercolok"
+      : "Nonaktif · charging normal saat game berjalan";
+    btn.disabled = false;
+    btn.textContent = on ? "Aktif" : "Nonaktif";
+    btn.classList.toggle("btn-primary", on);
+    btn.classList.toggle("btn-secondary", !on);
+    btn.setAttribute("aria-checked", on ? "true" : "false");
+  }
+
+  async function loadAutoBypass(pkg) {
+    const seq = ++autoBypassSeq;
+    autoBypassPkg = pkg;
+    autoBypassLoading = true;
+    paintAutoBypass(pkg);
+    const raw = await sendSocketCmd(`get_auto_bypass ${pkg}`);
+    if (seq !== autoBypassSeq) return;
+    autoBypassLoading = false;
+    const j = parseCmdResult(raw);
+    if (!j || String(j.status || "").toLowerCase() !== "ok") {
+      autoBypassMap = {};
+      paintAutoBypass(pkg);
+      showToast("Auto-bypass gagal dimuat: " + cmdErrorMessage(raw));
+      return;
+    }
+    autoBypassMap = {};
+    autoBypassMap[j.pkg || pkg] = !!j.auto_bypass;
+    if (selectedGamePkg === pkg) paintAutoBypass(pkg);
+  }
+
+  document.getElementById("btn-detail-autobypass")?.addEventListener("click", async () => {
+    const pkg = selectedGamePkg;
+    if (!pkg || autoBypassLoading) return;
+    const next = !autoBypassMap[pkg];
+    const btn = document.getElementById("btn-detail-autobypass");
+    if (btn) btn.disabled = true;
+    const raw = await sendSocketCmd(`set_auto_bypass ${pkg} ${next ? "1" : "0"}`);
+    const j = parseCmdResult(raw);
+    const ok = !!(j && String(j.status || "").toLowerCase() === "ok");
+    if (btn) btn.disabled = false;
+    if (!ok) {
+      paintAutoBypass(pkg);
+      showToast("Auto-bypass gagal disimpan: " + cmdErrorMessage(raw));
+      return;
+    }
+    autoBypassMap[pkg] = j.auto_bypass !== undefined ? !!j.auto_bypass : next;
+    if (selectedGamePkg === pkg) paintAutoBypass(pkg);
+    showToast(
+      autoBypassMap[pkg]
+        ? "Auto-bypass aktif: charging dijeda saat main & tercolok."
+        : "Auto-bypass nonaktif."
+    );
+  });
 
   function paintRenderScale(pkg) {
     const group = document.getElementById("detail-scale-group");
@@ -2502,6 +2730,7 @@
     loadGameReports(pkg);
     loadGameExports(pkg);
     loadRenderScale(pkg);
+    loadAutoBypass(pkg);
     requestGameArt(pkg);
     paintGameArt(pkg);
   }

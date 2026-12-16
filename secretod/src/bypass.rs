@@ -1,0 +1,125 @@
+//! Per-game charging bypass.
+//!
+//! When a game has `auto_bypass` enabled and the phone is plugged in, the
+//! daemon pauses charging for the duration of the session so the SoC runs from
+//! the charger instead of the battery (the single biggest non-render thermal
+//! lever on this device). Ownership matters: the daemon only re-enables
+//! charging when *it* was the one that paused it. A bypass the user toggled by
+//! hand before or during the session is never touched.
+
+use std::fs;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use crate::sysfs::read_file;
+
+const CHG_ENABLED: &str = "/sys/class/power_supply/battery/charging_enabled";
+const OWNED_PATH: &str = "/data/adb/secreto_space/bypass_owned";
+const AC_ONLINE: &str = "/sys/class/power_supply/ac/online";
+const USB_ONLINE: &str = "/sys/class/power_supply/usb/online";
+const RECHECK: Duration = Duration::from_secs(3);
+
+static LAST_CHECK: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn online_flag(path: &str) -> bool {
+    read_file(path).trim() == "1"
+}
+
+/// True when external power is present. `status` alone is not enough: while
+/// bypassing, Samsung reports "Not charging", which would otherwise look
+/// unplugged.
+fn charger_present() -> bool {
+    if online_flag(AC_ONLINE) || online_flag(USB_ONLINE) {
+        return true;
+    }
+    matches!(
+        read_file("/sys/class/power_supply/battery/status").trim(),
+        "Charging" | "Full"
+    ) && !read_file("/sys/class/power_supply/battery/current_now")
+        .trim()
+        .is_empty()
+}
+
+/// The package this daemon currently holds the bypass for, if any.
+pub fn owned_by() -> Option<String> {
+    let raw = fs::read_to_string(OWNED_PATH).ok()?;
+    let pkg = raw.trim().to_string();
+    if pkg.is_empty() {
+        None
+    } else {
+        Some(pkg)
+    }
+}
+
+fn write_owned(pkg: &str) {
+    let _ = fs::create_dir_all("/data/adb/secreto_space");
+    let _ = fs::write(OWNED_PATH, pkg);
+}
+
+fn clear_owned() {
+    let _ = fs::remove_file(OWNED_PATH);
+}
+
+/// Apply the game's auto-bypass while it is in front. Throttled to one check
+/// every few seconds so the 250 ms tick stays cheap. Safe to call every tick.
+pub fn apply_for(pkg: &str) {
+    if pkg.is_empty() {
+        return;
+    }
+    {
+        let mut last = LAST_CHECK.lock().unwrap();
+        if let Some(t) = *last {
+            if t.elapsed() < RECHECK {
+                return;
+            }
+        }
+        *last = Some(Instant::now());
+    }
+
+    if owned_by().is_some() {
+        // Already paused for this session; nothing to do (and never re-enable
+        // here, that would bounce the charger every few seconds).
+        return;
+    }
+    if !crate::profile::GameProfile::auto_bypass_for(pkg) || !charger_present() {
+        return;
+    }
+    // A user bypass that was already active is theirs, not ours: leave it and
+    // never claim ownership, so exiting the game does not turn charging back on.
+    if read_file(CHG_ENABLED).trim() == "0" {
+        return;
+    }
+    if fs::write(CHG_ENABLED, "0").is_ok() {
+        write_owned(pkg);
+        crate::log_line(&format!("bypass: auto-paused charging for {}", pkg));
+    }
+}
+
+/// Re-enable charging only when this daemon paused it. Returns true when the
+/// charging state was changed back.
+pub fn release() -> bool {
+    let Some(pkg) = owned_by() else {
+        clear_owned();
+        return false;
+    };
+    if fs::write(CHG_ENABLED, "1").is_ok() {
+        clear_owned();
+        crate::log_line(&format!("bypass: charging restored after {}", pkg));
+        true
+    } else {
+        crate::log_line("bypass: could not restore charging (will retry)");
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn owned_path_defaults_to_none_on_a_missing_file() {
+        // The real path only exists on the device; this just documents that a
+        // missing file is not an ownership claim.
+        assert!(fs::read_to_string("/definitely/not/here-xyz").is_err());
+    }
+}

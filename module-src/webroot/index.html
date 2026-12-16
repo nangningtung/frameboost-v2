@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
   <title>Secreto Space</title>
-  <link rel="stylesheet" href="style.css?v=0.1.9">
+  <link rel="stylesheet" href="style.css?v=0.1.10">
   <style>
     /* Preset truth-line: FPS target, smart ceiling and per-preset description */
     .preset-meta-row {
@@ -338,6 +338,23 @@
           </div>
         </div>
 
+        <!-- Export chart modal -->
+        <div id="export-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="export-modal-title">
+          <div class="modal-sheet export-modal-sheet">
+            <div class="modal-handle"></div>
+            <div class="drawer-head">
+              <span class="drawer-title" id="export-modal-title">Session chart</span>
+              <button id="btn-close-export-modal" class="btn-icon-only" aria-label="Tutup">✕</button>
+            </div>
+            <div id="export-summary" class="export-summary"></div>
+            <div class="export-chart-wrap">
+              <canvas id="export-chart" class="export-chart" aria-label="Grafik FPS dan suhu sesi"></canvas>
+            </div>
+            <div id="export-legend" class="export-legend"></div>
+            <div id="export-empty" class="report-empty hidden">Grafik belum tersedia.</div>
+          </div>
+        </div>
+
         <div id="games-list-view">
           <!-- Carousel mode -->
           <div id="games-carousel-view" class="games-carousel-view hidden">
@@ -398,6 +415,15 @@
             </div>
             <button id="btn-detail-bbr" class="btn btn-secondary">Toggle</button>
           </div>
+
+          <div class="game-detail-bbr surface-card">
+            <div>
+              <div class="game-detail-bbr-title">Auto-bypass charging</div>
+              <div id="bypass-desc" class="game-detail-bbr-desc">Off</div>
+            </div>
+            <button id="btn-detail-autobypass" class="btn btn-secondary" role="switch" aria-checked="false" aria-label="Auto-bypass charging">Toggle</button>
+          </div>
+          <div class="scale-note">Saat main dan tercolok: charging dijeda dan daya langsung dari charger; charging dikembalikan saat keluar. Bypass manual tetap milikmu.</div>
 
           <div class="surface-card game-detail-card">
             <button id="btn-toggle-reports" class="detail-collapse-head" type="button" aria-expanded="false" aria-controls="detail-reports-body">
@@ -919,6 +945,6 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="app.js?v=0.1.9"></script>
+  <script src="app.js?v=0.1.10"></script>
 </body>
 </html>
