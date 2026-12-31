@@ -1,4 +1,4 @@
-﻿// Secreto Space Console - Controller logic v0.1.12-ui30
+// Secreto Space Console - Controller logic v0.1.12-ui30
 (function () {
   "use strict";
 
