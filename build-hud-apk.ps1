@@ -48,9 +48,10 @@ if (-not (Test-Path $plat)) {
     $plat = Join-Path $platDir.FullName "android.jar"
 }
 
-# JDK: JAVA_HOME, then Adoptium/Java installs, then Android Studio's bundled JBR.
+# JDK: JAVA_HOME, then the project-local jdk17, then Adoptium/Java installs, then Android Studio's bundled JBR.
 $jdkHome = $null
 if ($env:JAVA_HOME -and (Test-Path (Join-Path $env:JAVA_HOME "bin\javac.exe"))) { $jdkHome = $env:JAVA_HOME }
+if (-not $jdkHome -and (Test-Path (Join-Path $env:LOCALAPPDATA "Android\jdk17\bin\javac.exe"))) { $jdkHome = Join-Path $env:LOCALAPPDATA "Android\jdk17" }
 if (-not $jdkHome) {
     $jdkRoot = Get-ChildItem "C:\Program Files\Eclipse Adoptium", "C:\Program Files\Java" -Directory -Filter "jdk-*" -ErrorAction SilentlyContinue |
         Sort-Object LastWriteTime -Descending | Select-Object -First 1

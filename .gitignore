@@ -18,6 +18,10 @@ __pycache__/
 
 # OS / Editor files
 .DS_Store
+
+# Superpowers skill working dirs
+.superpowers/
+docs/superpowers/
 Thumbs.db
 .vscode/
 .idea/

@@ -4011,3 +4011,20 @@ body {
       color: var(--text-mid);
       cursor: pointer;
     }
+
+/* =================================================================
+   AZenith layer - v0.1.13 (additive; #tab-games rules untouched)
+   ================================================================= */
+:root {
+  --surface: #1B1F27;
+  --crit-soft: #F87171;
+}
+.nav-tab.active .nav-indicator {
+  background: var(--accent-container);
+  border: 1px solid var(--accent-line);
+  color: var(--accent);
+  transition: transform 220ms var(--ease-spring), background 220ms var(--ease-spring);
+}
+.tab-panel {
+  transition: opacity 280ms var(--ease-spring), transform 280ms var(--ease-spring);
+}
