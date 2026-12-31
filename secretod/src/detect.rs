@@ -382,11 +382,11 @@ impl GameDetector {
         if self.config_games.remove(pkg) {
             modified = true;
         }
-        if is_builtin {
-            self.disabled_games.insert(pkg.to_string());
-            self.save_disabled();
-            modified = true;
-        }
+        // Persist removal for ALL packages (not just builtins): otherwise the
+        // next foreground probe auto-learns the same app again via layers 3/4/5.
+        self.disabled_games.insert(pkg.to_string());
+        self.save_disabled();
+        modified = true;
 
         if modified {
             Ok(format!("Removed game: {}", pkg))
@@ -526,9 +526,26 @@ impl GameDetector {
             return true;
         }
 
-        // Lapisan 5: cmd game list-modes (Android 12+ dynamic mode)
+        // Lapisan 5: cmd game list-modes (Android 12+ dynamic mode).
+        // Some Samsung builds print "current mode: unsupported, available game
+        // modes: []" for EVERY installed package, so require a non-empty mode
+        // list before auto-learning a package as a game.
         let game_mgr = run_cmd("cmd", &["game", "list-modes", pkg]);
-        if game_mgr.contains("available game modes:") || game_mgr.contains("current mode:") {
+        let has_modes = game_mgr
+            .lines()
+            .find(|l| l.contains("available game modes:"))
+            .map(|l| {
+                l.split("available game modes:")
+                    .nth(1)
+                    .unwrap_or("")
+                    .trim()
+                    .trim_matches('[')
+                    .trim_matches(']')
+                    .trim()
+                    .len() > 0
+            })
+            .unwrap_or(false);
+        if has_modes {
             eprintln!("AUTO-LEARN game (list-modes): {}", pkg);
             self.auto_games.insert(pkg.to_string());
             self.save_auto();
