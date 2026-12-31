@@ -7,13 +7,26 @@ if [ "$DEVICE" != "a50" ]; then
     abort "! Secreto Space is built for Galaxy A50 only (detected ${MODEL:-unknown} / ${DEVICE:-unknown}). Installation aborted."
 fi
 
+# Detect root manager for clear install feedback
+if [ -d /data/adb/ksu ]; then
+    ROOTER="KernelSU"
+elif [ -d /data/adb/magisk ]; then
+    ROOTER="Magisk"
+elif [ -d /data/adb/ap ]; then
+    ROOTER="APatch"
+else
+    ROOTER="unknown (generic su)"
+fi
+
 MODULE_VERSION="$(sed -n 's/^version=//p' "$MODPATH/module.prop" 2>/dev/null | head -n 1)"
 [ -n "$MODULE_VERSION" ] || MODULE_VERSION="unknown"
 
 ui_print "****************************************"
 ui_print "*  Secreto Space ${MODULE_VERSION}"
+ui_print "*    by nangningtung                   *"
 ui_print "*    Galaxy A50 - Exynos 9610 only     *"
 ui_print "****************************************"
+ui_print "- Root manager: ${ROOTER}"
 
 # Set permissions
 set_perm_recursive "$MODPATH/bin" 0 0 0755 0755
