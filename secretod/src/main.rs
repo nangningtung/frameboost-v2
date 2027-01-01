@@ -669,6 +669,14 @@ fn handle_client(
             take_snapshot(start, &detector, current_st, &active_pkg, last_fps, last_fps_time, last_fps_pkg)
         }))
         .unwrap_or_default()
+    } else if req == "telemetry" {
+        let hist = crate::telemetry::recent(60);
+        let summary = crate::telemetry::summary();
+        format!(
+            r#"{{"status":"ok","history":{},"summary":{}}}"#,
+            serde_json::to_string(&hist).unwrap_or_else(|_| "[]".into()),
+            serde_json::to_string(&summary).unwrap_or_else(|_| "null".into())
+        )
     } else if req == "modules_get" {
         serde_json::to_string(&crate::harmony::cached(crate::harmony::CACHE_TTL)).unwrap_or_default()
     } else if req == "modules_scan" {

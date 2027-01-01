@@ -10,9 +10,45 @@
 //! Author: nangningtung
 
 use std::collections::VecDeque;
+use std::sync::Mutex;
+
+use serde::Serialize;
+
+/// Live ring buffer for the active game session. Global so the daemon tick can
+/// record into it and the HUD can read it over IPC without threading state
+/// through every call. Complements the persistent `session` engine: this keeps
+/// a short in-memory history for real-time HUD charts; `session` owns disk
+/// persistence and end-of-session reports.
+static LIVE: Mutex<Option<SessionTelemetry>> = Mutex::new(None);
+
+fn with_live<R>(f: impl FnOnce(&mut SessionTelemetry) -> R) -> R {
+    let mut guard = LIVE.lock().unwrap_or_else(|e| e.into_inner());
+    let t = guard.get_or_insert_with(|| SessionTelemetry::new(120));
+    f(t)
+}
+
+/// Record one live sample (daemon tick, while a game is foregrounded).
+pub fn record(sample: TelemetrySample) {
+    with_live(|t| t.record(sample));
+}
+
+/// Recent samples for HUD sparklines (oldest first).
+pub fn recent(n: usize) -> Vec<TelemetrySample> {
+    with_live(|t| t.history(n))
+}
+
+/// Aggregate summary of the live session.
+pub fn summary() -> Option<SessionSummary> {
+    with_live(|t| t.summary())
+}
+
+/// Reset the live ring buffer (new game session).
+pub fn reset() {
+    with_live(|t| t.reset());
+}
 
 /// One telemetry sample (a single tick's metrics).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct TelemetrySample {
     /// Milliseconds since an arbitrary epoch (daemon start).
     pub timestamp_ms: u64,
@@ -29,7 +65,7 @@ pub struct TelemetrySample {
 }
 
 /// Derived session statistics (computed from recorded samples).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SessionSummary {
     pub avg_fps: f32,
     /// 1% low: average of the lowest 1% of FPS samples (smoothness metric).

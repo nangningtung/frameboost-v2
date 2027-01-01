@@ -208,6 +208,7 @@ impl AutoDaemon {
                 self.active_profile = Some(Self::resolve_profile(&fg));
                 self.ctrl = None;
                 self.esports_restored = false;
+                crate::telemetry::reset();
             }
         } else {
             // Empty foreground (mCurrentFocus=null) happens during Unity
@@ -241,6 +242,22 @@ impl AutoDaemon {
         }
 
         let in_game = is_game || (self.miss_count < TRANSITION_MISSES && !self.current_game.is_empty());
+
+        // Live telemetry: one sample per tick while a game session is active,
+        // so the HUD can draw real-time charts. The persistent session engine
+        // (crate::session) owns disk/history; this is the short live ring.
+        if in_game {
+            let fps = crate::fps::measure_fps(&fg).fps.unwrap_or(0.0) as f32;
+            let battery = read_u32("/sys/class/power_supply/battery/capacity") as f32;
+            crate::telemetry::record(crate::telemetry::TelemetrySample {
+                timestamp_ms: self.started.elapsed().as_millis() as u64,
+                fps,
+                cpu_pct: 0.0,
+                gpu_pct: 0.0,
+                temp_c: temp_big as f32 / 1000.0,
+                battery_pct: battery,
+            });
+        }
 
         // Preset decides the thermal band. ESPORTS runs the closed-loop ladder
         // below instead of the reactive WARN/CRIT machine, so it never drops
