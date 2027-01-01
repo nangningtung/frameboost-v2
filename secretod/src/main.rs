@@ -24,6 +24,7 @@ mod detect;
 mod esports;
 mod fps;
 mod harmony;
+mod input_booster;
 mod net;
 mod powercfg;
 mod priority;

@@ -373,6 +373,7 @@ impl AutoDaemon {
             && !(smart && self.esports_restored)
         {
             crate::bypass::apply_for(&self.current_game);
+            crate::input_booster::apply_for(&self.current_game);
         }
 
         // ESPORTS closed-loop ceiling: one decision per tick while the game is
