@@ -4,6 +4,7 @@
 # Android build artifacts
 /hud-app/build/
 *.keystore
+!hud-app/debug.keystore
 
 # Local sockets & logs
 *.sock

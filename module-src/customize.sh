@@ -77,13 +77,18 @@ fi
 if [ -f "$MODPATH/SecretoSpace.apk" ]; then
     ui_print "- Installing Secreto Space (user app)"
     pm uninstall com.a50.frameboost.hud >/dev/null 2>&1 || true
-    if pm install -r -d -g "$MODPATH/SecretoSpace.apk"; then
-        appops set com.secreto.space SYSTEM_ALERT_WINDOW allow >/dev/null 2>&1 || true
-        cmd deviceidle whitelist +com.secreto.space >/dev/null 2>&1 || true
-    else
-        ui_print "! ERROR: APK install failed (pm install returned non-zero)"
-        abort "! Secreto Space APK installation failed. Check the APK and device storage, then flash again."
+    if ! pm install -r -d -g "$MODPATH/SecretoSpace.apk"; then
+        # A stale debug signature from an older build blocks -r updates; fall
+        # back to a clean install (user data for the HUD app is disposable).
+        ui_print "! Update failed (likely signature change); clean reinstall"
+        pm uninstall com.secreto.space >/dev/null 2>&1 || true
+        pm install -d -g "$MODPATH/SecretoSpace.apk" || {
+            ui_print "! ERROR: APK install failed (pm install returned non-zero)"
+            abort "! Secreto Space APK installation failed. Check the APK and device storage, then flash again."
+        }
     fi
+    appops set com.secreto.space SYSTEM_ALERT_WINDOW allow >/dev/null 2>&1 || true
+    cmd deviceidle whitelist +com.secreto.space >/dev/null 2>&1 || true
 fi
 
 # Retire the old brand: restore stock, then remove the module directory.
