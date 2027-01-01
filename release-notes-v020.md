@@ -7,6 +7,7 @@ A clean overhaul by **nangningtung**, built around four pillars: clean design, s
 - **Touch boost** — per-game input profiles (responsive / precise / smooth) for smoother gameplay.
 - **HUD M3 restyle** — AZenith design tokens (surface ladder, accent, semantic colors) + Material You theme.
 - **WebUI** — AZenith dark tokens, About card, cache-bust v0.2.0.
+- **Onboarding** — lightweight first-run WebUI onboarding (Welcome + 4 steps) with a module/root status check; shown once, then self-redirects to the main UI. GPU-friendly CSS transitions tuned for the Exynos 9610.
 - **Version alignment** — module, manifest, daemon, and WebUI all aligned to 0.2.0 / 2000.
 
 ### Verified
