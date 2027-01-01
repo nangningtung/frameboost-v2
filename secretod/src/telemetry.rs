@@ -99,7 +99,7 @@ impl SessionTelemetry {
 
     /// Record one sample. Evicts the oldest when the ring is full.
     pub fn record(&mut self, sample: TelemetrySample) {
-        if self.session_start_ms == 0 {
+        if self.samples.is_empty() {
             self.session_start_ms = sample.timestamp_ms;
         }
         if self.samples.len() == self.capacity {

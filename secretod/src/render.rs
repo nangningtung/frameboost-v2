@@ -108,25 +108,34 @@ pub fn mode_for(pkg: &str) -> Option<String> {
         .filter(|m| MODES.contains(&m.as_str()) && m != "native")
 }
 
+/// Effective override mode for a game. An explicit per-game entry always wins,
+/// including "native" (which turns the preset default off). Without an entry
+/// the preset decides: ECO and BALANCED render at 720p to cut GPU load;
+/// PERFORMANCE and ESPORTS stay native. Pure so it can be tested without a
+/// device.
+pub fn resolve_mode(configured: Option<&str>, preset: &str) -> Option<String> {
+    match configured.map(|m| m.to_ascii_lowercase()) {
+        Some(m) if MODES.contains(&m.as_str()) => {
+            if m == "native" {
+                None
+            } else {
+                Some(m)
+            }
+        }
+        _ => match preset {
+            "BATTERY" | "BALANCED" => Some("720p".to_string()),
+            _ => None,
+        },
+    }
+}
+
 /// Apply the configured scale for a package. Called once when its session
 /// starts, never on the tick loop.
 pub fn apply_for(pkg: &str) {
-    // An explicit per-game entry always wins, including "native" (which turns
-    // the preset default off). Without an entry the preset decides: ECO and
-    // BALANCED render at 720p to cut GPU load; PERFORMANCE and ESPORTS stay
-    // native.
     let map = load_map();
-    let mode = match map.scales.get(pkg).map(|m| m.to_ascii_lowercase()) {
-        Some(m) if MODES.contains(&m.as_str()) => {
-            if m == "native" {
-                return;
-            }
-            m
-        }
-        _ => match crate::profile::GameProfile::for_package(pkg).preset.as_str() {
-            "BATTERY" | "BALANCED" => "720p".to_string(),
-            _ => return,
-        },
+    let preset = crate::profile::GameProfile::for_package(pkg).preset;
+    let Some(mode) = resolve_mode(map.scales.get(pkg).map(|m| m.as_str()), &preset) else {
+        return;
     };
     let Some((tw, th)) = target_size(&mode) else {
         return;
@@ -191,7 +200,8 @@ pub fn status() -> RenderStatus {
 }
 
 /// Store the mode for one game. Applies or clears it immediately when that
-/// game is the one running right now.
+/// game is the one running right now. "native" is stored explicitly so it
+/// overrides the preset default instead of falling back to it.
 pub fn set(pkg: &str, mode: &str) -> Result<(), String> {
     let valid = !pkg.is_empty()
         && pkg.len() <= 128
@@ -208,14 +218,10 @@ pub fn set(pkg: &str, mode: &str) -> Result<(), String> {
     }
 
     let mut map = load_map();
-    if mode == "native" {
-        map.scales.remove(pkg);
-    } else {
-        if target_size(&mode).is_none() {
-            return Err(format!("{} is not smaller than this panel", mode));
-        }
-        map.scales.insert(pkg.to_string(), mode.clone());
+    if mode != "native" && target_size(&mode).is_none() {
+        return Err(format!("{} is not smaller than this panel", mode));
     }
+    map.scales.insert(pkg.to_string(), mode.clone());
     save_map(&map)?;
 
     if crate::session::active_pkg().as_deref() == Some(pkg) {
@@ -251,5 +257,25 @@ mod tests {
     fn a_scale_that_would_not_shrink_is_rejected() {
         assert_eq!(scaled_size((720, 1280), "720p"), None);
         assert_eq!(scaled_size((700, 1200), "900p"), None);
+    }
+
+    #[test]
+    fn explicit_native_overrides_the_balanced_default() {
+        assert_eq!(resolve_mode(Some("native"), "BALANCED"), None);
+        assert_eq!(resolve_mode(Some("NATIVE"), "BATTERY"), None);
+    }
+
+    #[test]
+    fn explicit_scale_wins_over_preset() {
+        assert_eq!(resolve_mode(Some("900p"), "PERFORMANCE"), Some("900p".to_string()));
+        assert_eq!(resolve_mode(Some("720p"), "ESPORTS"), Some("720p".to_string()));
+    }
+
+    #[test]
+    fn missing_entry_falls_back_to_the_preset() {
+        assert_eq!(resolve_mode(None, "BALANCED"), Some("720p".to_string()));
+        assert_eq!(resolve_mode(None, "BATTERY"), Some("720p".to_string()));
+        assert_eq!(resolve_mode(None, "PERFORMANCE"), None);
+        assert_eq!(resolve_mode(None, "ESPORTS"), None);
     }
 }

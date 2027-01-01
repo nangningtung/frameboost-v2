@@ -1,4 +1,4 @@
-# test-module.ps1 — module hardening checks for v0.1.13 (game space focus)
+# test-module.ps1 — module hardening checks for v0.2.1 (game space focus)
 # Run: powershell -ExecutionPolicy Bypass -File test-module.ps1   (exit 0 = all pass)
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
@@ -15,8 +15,8 @@ $prop = @{}
 foreach ($line in Get-Content (Join-Path $root "module-src\module.prop")) {
     if ($line -match '^\s*([^=]+)=(.*)$') { $prop[$Matches[1].Trim()] = $Matches[2].Trim() }
 }
-Check "module.prop version is v0.1.13" ($prop["version"] -eq "v0.1.13")
-Check "module.prop versionCode is 1013" ($prop["versionCode"] -eq "1013")
+Check "module.prop version is v0.2.1" ($prop["version"] -eq "v0.2.1")
+Check "module.prop versionCode is 2001" ($prop["versionCode"] -eq "2001")
 Check "module.prop author is nangningtung" ($prop["author"] -eq "nangningtung")
 Check "module.prop description mentions game space" ($prop["description"] -match '(?i)game space')
 

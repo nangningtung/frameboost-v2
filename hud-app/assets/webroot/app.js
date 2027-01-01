@@ -1633,7 +1633,13 @@
     const note = document.getElementById("detail-scale-note");
     if (!group) return;
     const supported = !!(renderStatus && renderStatus.supported);
-    const mode = supported ? (renderStatus.scales || {})[pkg] || "native" : "native";
+    // Match the daemon: an explicit per-game entry wins, otherwise the game's
+    // preset decides (BATTERY/BALANCED render at 720p, PERFORMANCE/ESPORTS stay
+    // native). Showing "native" for an unset BALANCED game was misleading.
+    const explicit = (renderStatus && renderStatus.scales || {})[pkg];
+    const preset = String(((allGames || []).find((g) => g.pkg === pkg) || {}).preset || "BALANCED").toUpperCase();
+    const presetDefault = preset === "BATTERY" || preset === "BALANCED" ? "720p" : "native";
+    const mode = supported ? explicit || presetDefault : "native";
     group.querySelectorAll(".detail-scale").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.scale === mode);
       btn.disabled = renderScaleLoading || !supported;

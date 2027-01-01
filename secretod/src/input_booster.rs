@@ -86,6 +86,7 @@ pub fn profile_for(pkg: &str) -> TouchProfile {
         || p.contains("freefire")
         || p.contains("cod")
         || p.contains("call of duty")
+        || p.contains("callofduty")
     {
         TouchProfile::responsive()
     } else if p.contains("moba")
@@ -100,6 +101,7 @@ pub fn profile_for(pkg: &str) -> TouchProfile {
         || p.contains("drift")
         || p.contains("asphalt")
         || p.contains("need")
+        || p.contains("r3_")
     {
         TouchProfile::smooth()
     } else {

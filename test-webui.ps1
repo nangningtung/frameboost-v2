@@ -1,4 +1,4 @@
-# test-webui.ps1 — WebUI AZenith restyle checks for v0.1.13
+# test-webui.ps1 — WebUI AZenith restyle checks for v0.2.1
 # Run: powershell -ExecutionPolicy Bypass -File test-webui.ps1   (exit 0 = all pass)
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
@@ -12,14 +12,14 @@ function Check([string]$name, [bool]$ok) {
 $html = [System.IO.File]::ReadAllText((Join-Path $wr "index.html"))
 $css = [System.IO.File]::ReadAllText((Join-Path $wr "style.css"))
 
-# 1. cache-bust bumped to v0.1.13
-Check "index.html style.css cache-bust v0.1.13" ($html -match 'style\.css\?v=0\.1\.13')
-Check "index.html app.js cache-bust v0.1.13" ($html -match 'app\.js\?v=0\.1\.13')
+# 1. cache-bust bumped to v0.2.1
+Check "index.html style.css cache-bust v0.2.1" ($html -match 'style\.css\?v=0\.2\.1')
+Check "index.html app.js cache-bust v0.2.1" ($html -match 'app\.js\?v=0\.2\.1')
 
 # 2. author identity + version
 Check "index.html shows nangningtung (About)" ($html -match 'nangningtung')
-Check "index.html About/daemon shows 0.1.13" ($html -match '0\.1\.13')
-Check "daemon meta card updated" ($html -match 'secretod v0\.1\.13')
+Check "index.html About/daemon shows 0.2.1" ($html -match '0\.2\.1')
+Check "daemon meta card updated" ($html -match 'secretod v0\.2\.1')
 
 # 3. new AZenith tokens present
 foreach ($tok in @('--surface-lowest', '--surface-low:', '--surface:', '--surface-high', '--surface-variant', '--accent-container:', '--accent-container-strong', '--secondary-container', '--shadow-card', '--crit-soft')) {
