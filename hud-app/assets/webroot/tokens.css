@@ -1,0 +1,98 @@
+/* ============================================================
+   AZenith Design Tokens — Secreto Space v0.2
+   Sumber kebenaran: warna, surface, shape, motion, shadow.
+   Mirror: hud-app/res/values/colors.xml (Android) + overlay HUD.
+   Tema: dark (default) | amoled | light  via [data-theme].
+   Author: nangningtung
+   ============================================================ */
+
+:root {
+  /* ---- Surface ladder (tonal, Material 3) ---- */
+  --surface-lowest:  #111318;
+  --surface-low:     #181B22;
+  --surface:         #1B1F27;
+  --surface-high:    #252A34;
+  --surface-variant: #2D3340;
+
+  /* ---- Accent (AZenith) ---- */
+  --accent:                   #A8C7FA;
+  --accent-container:         rgba(168, 199, 250, 0.16);
+  --accent-container-strong:  rgba(168, 199, 250, 0.25);
+  --secondary-container:      rgba(168, 199, 250, 0.12);
+  --accent-line:              rgba(168, 199, 250, 0.35);
+
+  /* ---- Semantic soft ---- */
+  --ok-soft:   #34D399;
+  --warn-soft: #FBBF24;
+  --crit-soft: #F87171;
+
+  /* ---- Text ---- */
+  --text:     #E6E1E6;
+  --text-dim: #CAC4CF;
+
+  /* ---- Lines / scrim ---- */
+  --line:  rgba(255, 255, 255, 0.08);
+  --scrim: rgba(0, 0, 0, 0.35);
+
+  /* ---- Shape ---- */
+  --radius-xl:   28px;
+  --radius-lg:   24px;
+  --radius-md:   16px;
+  --radius-sm:   12px;
+  --radius-pill: 999px;
+
+  /* ---- Elevation ---- */
+  --shadow-card: 0 4px 16px rgba(0, 0, 0, 0.25);
+  --shadow-soft: 0 2px 8px  rgba(0, 0, 0, 0.18);
+
+  /* ---- Motion (Material 3 Expressive) ---- */
+  --ease-emph:     cubic-bezier(0.20, 0.00, 0.00, 1.00);
+  --ease-spring:   cubic-bezier(0.34, 1.56, 0.64, 1.00);
+  --ease-standard: cubic-bezier(0.20, 0.00, 0.10, 1.00);
+  --dur-fast: 150ms;
+  --dur-med:  280ms;
+  --dur-slow: 450ms;
+
+  /* ---- Typography ---- */
+  --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', monospace;
+}
+
+/* ---- AMOLED theme (pure black) ---- */
+[data-theme='amoled'] {
+  --surface-lowest:  #000000;
+  --surface-low:     #0A0A0A;
+  --surface:         #0A0A0A;
+  --surface-high:    #111111;
+  --surface-variant: #1A1A1A;
+  --line: rgba(255, 255, 255, 0.06);
+}
+
+/* ---- Light theme ---- */
+[data-theme='light'] {
+  --surface-lowest:  #FFFBFF;
+  --surface-low:     #F7F2FA;
+  --surface:         #F3EDF7;
+  --surface-high:    #ECE6F0;
+  --surface-variant: #E6E0E9;
+  --accent:                  #4C6FFF;
+  --accent-container:        rgba(76, 111, 255, 0.12);
+  --accent-container-strong: rgba(76, 111, 255, 0.20);
+  --secondary-container:     rgba(76, 111, 255, 0.08);
+  --accent-line:             rgba(76, 111, 255, 0.30);
+  --text:     #1D1B20;
+  --text-dim: #49454F;
+  --line: rgba(0, 0, 0, 0.08);
+  --scrim: rgba(0, 0, 0, 0.35);
+  --shadow-card: 0 4px 16px rgba(0, 0, 0, 0.10);
+  --shadow-soft: 0 2px 8px  rgba(0, 0, 0, 0.08);
+}
+
+/* ---- Reduced motion ---- */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur-med:  0ms;
+    --dur-slow: 0ms;
+  }
+}

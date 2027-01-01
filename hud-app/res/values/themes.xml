@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AZenith M3 (Material You) theme for Secreto Space HUD.
+     Parent DeviceDefault.NoActionBar is Material You on Android 12+; AZenith
+     tokens override the surface ladder + accent so the app matches the WebUI.
+     Author: nangningtung -->
+<resources>
+    <style name="Theme.SecretoSpace" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/surface_lowest</item>
+        <item name="android:colorBackground">@color/surface_lowest</item>
+        <item name="android:statusBarColor">@color/surface_lowest</item>
+        <item name="android:navigationBarColor">@color/surface_lowest</item>
+        <item name="android:colorControlActivated">@color/accent</item>
+        <item name="android:textColorPrimary">@color/text_main</item>
+        <item name="android:textColorSecondary">@color/text_dim</item>
+    </style>
+</resources>

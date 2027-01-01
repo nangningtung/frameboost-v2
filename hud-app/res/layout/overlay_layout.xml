@@ -44,7 +44,7 @@
                     android:maxLines="3"
                     android:text="--"
                     android:textAlignment="center"
-                    android:textColor="#A8C7FA"
+                    android:textColor="@color/accent"
                     android:textSize="14sp"
                     android:textStyle="bold" />
 
@@ -57,7 +57,7 @@
                     android:includeFontPadding="false"
                     android:maxLines="1"
                     android:text="&#8249;"
-                    android:textColor="#A8C7FA"
+                    android:textColor="@color/accent"
                     android:textSize="15sp"
                     android:textStyle="bold" />
             </LinearLayout>
@@ -114,7 +114,7 @@
                         android:fontFamily="sans-serif-medium"
                         android:includeFontPadding="false"
                         android:text="GAME SPACE"
-                        android:textColor="#F1F5F9"
+                        android:textColor="@color/text_main"
                         android:textSize="13sp"
                         android:textStyle="bold" />
 
@@ -175,7 +175,7 @@
                         android:layout_height="wrap_content"
                         android:fontFamily="sans-serif-medium"
                         android:text="--:--"
-                        android:textColor="#F1F5F9"
+                        android:textColor="@color/text_main"
                         android:textSize="11sp"
                         android:textStyle="bold" />
                 </LinearLayout>
@@ -202,7 +202,7 @@
                         android:layout_height="wrap_content"
                         android:fontFamily="sans-serif-medium"
                         android:text="--"
-                        android:textColor="#F1F5F9"
+                        android:textColor="@color/text_main"
                         android:textSize="11sp"
                         android:textStyle="bold" />
                 </LinearLayout>
@@ -229,7 +229,7 @@
                         android:layout_height="wrap_content"
                         android:fontFamily="sans-serif-medium"
                         android:text="0"
-                        android:textColor="#F1F5F9"
+                        android:textColor="@color/text_main"
                         android:textSize="11sp"
                         android:textStyle="bold" />
                 </LinearLayout>
@@ -256,7 +256,7 @@
                         android:layout_height="wrap_content"
                         android:fontFamily="sans-serif-medium"
                         android:text="OK"
-                        android:textColor="#E2E2E9"
+                        android:textColor="@color/text_dim"
                         android:textSize="11sp"
                         android:textStyle="bold" />
                 </LinearLayout>
@@ -299,7 +299,7 @@
                             android:fontFamily="sans-serif-medium"
                             android:includeFontPadding="false"
                             android:text="-- FPS"
-                            android:textColor="#E2E2E9"
+                            android:textColor="@color/text_dim"
                             android:textSize="24sp"
                             android:textStyle="bold" />
                     </LinearLayout>
@@ -351,7 +351,7 @@
                             android:layout_marginTop="1dp"
                             android:fontFamily="sans-serif-medium"
                             android:text="N/A"
-                            android:textColor="#F1F5F9"
+                            android:textColor="@color/text_main"
                             android:textSize="11sp"
                             android:textStyle="normal" />
                     </LinearLayout>
@@ -379,7 +379,7 @@
                             android:layout_marginTop="1dp"
                             android:fontFamily="sans-serif-medium"
                             android:text="N/A"
-                            android:textColor="#F1F5F9"
+                            android:textColor="@color/text_main"
                             android:textSize="11sp"
                             android:textStyle="normal" />
                     </LinearLayout>
@@ -414,7 +414,7 @@
                             android:layout_marginTop="1dp"
                             android:fontFamily="sans-serif-medium"
                             android:text="N/A"
-                            android:textColor="#E2E2E9"
+                            android:textColor="@color/text_dim"
                             android:textSize="11sp"
                             android:textStyle="normal" />
                     </LinearLayout>
@@ -442,7 +442,7 @@
                             android:layout_marginTop="1dp"
                             android:fontFamily="sans-serif-medium"
                             android:text="N/A"
-                            android:textColor="#F1F5F9"
+                            android:textColor="@color/text_main"
                             android:textSize="11sp"
                             android:textStyle="normal" />
                     </LinearLayout>
@@ -494,7 +494,7 @@
                         android:background="@drawable/bg_segment_active"
                         android:drawableStart="@drawable/ic_quick_notif"
                         android:drawablePadding="7dp"
-                        android:drawableTint="#A8C7FA"
+                        android:drawableTint="@color/accent"
                         android:fontFamily="sans-serif-medium"
                         android:gravity="center"
                         android:minHeight="48dp"
@@ -525,7 +525,7 @@
                         android:background="@drawable/bg_segment_track"
                         android:drawableStart="@drawable/ic_quick_bypass"
                         android:drawablePadding="7dp"
-                        android:drawableTint="#9EA3B0"
+                        android:drawableTint="@color/text_dim"
                         android:fontFamily="sans-serif-medium"
                         android:gravity="center"
                         android:minHeight="48dp"
@@ -534,7 +534,7 @@
                         android:paddingEnd="6dp"
                         android:text="BYPASS CHG"
                         android:textAllCaps="false"
-                        android:textColor="#F1F5F9"
+                        android:textColor="@color/text_main"
                         android:textSize="11sp"
                         android:textStyle="bold" />
 
@@ -548,7 +548,7 @@
                         android:background="@drawable/bg_segment_track"
                         android:drawableStart="@drawable/ic_quick_gos"
                         android:drawablePadding="7dp"
-                        android:drawableTint="#9EA3B0"
+                        android:drawableTint="@color/text_dim"
                         android:fontFamily="sans-serif-medium"
                         android:gravity="center"
                         android:minHeight="48dp"
@@ -557,7 +557,7 @@
                         android:paddingEnd="6dp"
                         android:text="NO GOS"
                         android:textAllCaps="false"
-                        android:textColor="#F1F5F9"
+                        android:textColor="@color/text_main"
                         android:textSize="11sp"
                         android:textStyle="bold" />
                 </LinearLayout>
@@ -595,7 +595,7 @@
                         android:paddingEnd="6dp"
                         android:text="TANGKAP LAYAR"
                         android:textAllCaps="false"
-                        android:textColor="#F1F5F9"
+                        android:textColor="@color/text_main"
                         android:textSize="11sp"
                         android:textStyle="bold" />
 
@@ -803,7 +803,7 @@
                         android:layout_height="wrap_content"
                         android:fontFamily="sans-serif-medium"
                         android:text="ON"
-                        android:textColor="#A8C7FA"
+                        android:textColor="@color/accent"
                         android:textSize="10sp"
                         android:textStyle="normal" />
                 </LinearLayout>
