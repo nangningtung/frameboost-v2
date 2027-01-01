@@ -10,11 +10,17 @@ param(
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
 $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } elseif ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } else { "$env:LOCALAPPDATA\Android\Sdk" }
-$adb = Join-Path $sdk "platform-tools\adb.exe"
+# adb may live under the SDK root or directly under the Android folder.
+$adbCandidates = @(
+    (Join-Path $sdk "platform-tools\adb.exe"),
+    "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe",
+    "$env:LOCALAPPDATA\Android\platform-tools\adb.exe"
+)
+$adb = $adbCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
 $modulePath = "/data/adb/modules/secreto_space"
 
-if (-not (Test-Path $adb)) {
-    throw "adb not found at $adb"
+if (-not $adb) {
+    throw "adb not found (tried: $($adbCandidates -join ', '))"
 }
 
 Write-Host "=== 1. Build ARM daemon ==="
@@ -94,6 +100,8 @@ Write-Host "=== 5. Deploy daemon and module payload (root) ==="
 & $adb -s $Serial push "$root\module-src\webroot\app.js" /data/local/tmp/secreto-webroot-app.js | Out-Null
 & $adb -s $Serial push "$root\module-src\webroot\index.html" /data/local/tmp/secreto-webroot-index.html | Out-Null
 & $adb -s $Serial push "$root\module-src\webroot\style.css" /data/local/tmp/secreto-webroot-style.css | Out-Null
+& $adb -s $Serial push "$root\module-src\webroot\tokens.css" /data/local/tmp/secreto-webroot-tokens.css | Out-Null
+& $adb -s $Serial push "$root\module-src\webroot\onboarding.html" /data/local/tmp/secreto-webroot-onboarding.html | Out-Null
 
 $deviceScript = @'
 #!/system/bin/sh
@@ -142,10 +150,12 @@ rm -f "$MODDIR/webroot"/*.js "$MODDIR/webroot"/*.html "$MODDIR/webroot"/*.css
 cp -f /data/local/tmp/secreto-webroot-app.js "$MODDIR/webroot/app.js"
 cp -f /data/local/tmp/secreto-webroot-index.html "$MODDIR/webroot/index.html"
 cp -f /data/local/tmp/secreto-webroot-style.css "$MODDIR/webroot/style.css"
+cp -f /data/local/tmp/secreto-webroot-tokens.css "$MODDIR/webroot/tokens.css"
+cp -f /data/local/tmp/secreto-webroot-onboarding.html "$MODDIR/webroot/onboarding.html"
 cp -f /data/local/tmp/secreto-module.apk "$MODDIR/SecretoSpace.apk"
-chmod 644 "$MODDIR/webroot/app.js" "$MODDIR/webroot/index.html" "$MODDIR/webroot/style.css" "$MODDIR/SecretoSpace.apk"
+chmod 644 "$MODDIR/webroot/app.js" "$MODDIR/webroot/index.html" "$MODDIR/webroot/style.css" "$MODDIR/webroot/tokens.css" "$MODDIR/webroot/onboarding.html" "$MODDIR/SecretoSpace.apk"
 rm -f /data/local/tmp/secreto-module.prop /data/local/tmp/secreto-module.yaml /data/local/tmp/secreto-sepolicy.rule /data/local/tmp/secreto-customize.sh /data/local/tmp/secreto-notices.md /data/local/tmp/secreto-service.sh /data/local/tmp/secreto-uninstall.sh /data/local/tmp/secreto-powercfg.json
-rm -f /data/local/tmp/secreto-webroot-app.js /data/local/tmp/secreto-webroot-index.html /data/local/tmp/secreto-webroot-style.css /data/local/tmp/secreto-module.apk
+rm -f /data/local/tmp/secreto-webroot-app.js /data/local/tmp/secreto-webroot-index.html /data/local/tmp/secreto-webroot-style.css /data/local/tmp/secreto-webroot-tokens.css /data/local/tmp/secreto-webroot-onboarding.html /data/local/tmp/secreto-module.apk
 echo "webroot: $(sha256sum $MODDIR/webroot/app.js | cut -d' ' -f1)"
 echo "module: $(grep '^version=' $MODDIR/module.prop)"
 
