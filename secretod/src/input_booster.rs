@@ -2,8 +2,14 @@
 //!
 //! Applies touch sensitivity / sampling / palm-rejection profiles per game via
 //! the Android Settings provider (`settings put system ...`). Follows the
-//! daemon's apply_for/release pattern (see `bypass.rs`): throttled, idempotent,
+//! daemon's apply_for/release pattern (see `bypass.rs`): idempotent and
 //! restorable on game exit.
+//!
+//! The pre-boost values are captured once per session into
+//! `/data/adb/secreto_space/touch_original.json` before the first write, so
+//! release restores the user's real settings (including "unset" keys) instead
+//! of overwriting them with hardcoded defaults. `recover()` repairs a crash
+//! that left boosted values behind.
 //!
 //! Profile selection is genre-based (like `GameProfile::auto_bypass_for`). The
 //! Settings keys below are realistic Android/Samsung settings; device-specific
@@ -11,9 +17,10 @@
 //!
 //! Author: nangningtung
 
+use std::collections::BTreeMap;
+use std::fs;
 use std::process::Command;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
 
 /// Per-game touch optimization profile.
 #[derive(Clone, Debug, PartialEq)]
@@ -39,7 +46,7 @@ impl Default for TouchProfile {
             palm_rejection: true,
             report_delay_ms: 8,
         }
- }
+    }
 }
 
 impl TouchProfile {
@@ -115,6 +122,17 @@ pub const KEY_SAMPLING: &str = "touch_sampling_rate";
 pub const KEY_PALM: &str = "palm_rejection";
 pub const KEY_REPORT_DELAY: &str = "input_report_delay_ms";
 
+/// All touch keys in a stable order.
+pub const TOUCH_KEYS: [&str; 4] = [
+    KEY_SENSITIVITY,
+    KEY_SAMPLING,
+    KEY_PALM,
+    KEY_REPORT_DELAY,
+];
+
+const SNAPSHOT_PATH: &str = "/data/adb/secreto_space/touch_original.json";
+const SETTINGS_BIN: &str = "/system/bin/settings";
+
 /// Generate the `settings put` commands to apply a touch profile (pure, testable).
 pub fn settings_commands(profile: &TouchProfile) -> Vec<String> {
     vec![
@@ -129,44 +147,139 @@ pub fn settings_commands(profile: &TouchProfile) -> Vec<String> {
     ]
 }
 
-/// Throttle + last-applied tracking (like bypass.rs) so apply_for stays cheap on
-/// the 250 ms tick.
-static LAST_APPLY: Mutex<Option<(String, Instant)>> = Mutex::new(None);
-const RECHECK: Duration = Duration::from_secs(3);
+/// Arguments for restoring one key: put the captured value, or delete the key
+/// when it did not exist before Secreto Space touched it (pure, testable).
+pub fn restore_args(key: &str, original: Option<&str>) -> Vec<String> {
+    match original {
+        Some(value) => vec![
+            "put".to_string(),
+            "system".to_string(),
+            key.to_string(),
+            value.to_string(),
+        ],
+        None => vec!["delete".to_string(), "system".to_string(), key.to_string()],
+    }
+}
 
-/// Apply the touch boost profile for a foreground game (throttled, idempotent).
+/// Last profile written in this process. A profile is only written when it
+/// differs from this, so the game tick never churns `settings put` every few
+/// seconds. `release()` clears it.
+static LAST_PROFILE: Mutex<Option<TouchProfile>> = Mutex::new(None);
+
+/// Original touch values captured before the first boost of a session.
+static ORIGINAL: Mutex<Option<BTreeMap<String, Option<String>>>> = Mutex::new(None);
+
+fn read_setting(key: &str) -> Option<String> {
+    let out = Command::new(SETTINGS_BIN)
+        .args(["get", "system", key])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let trimmed = text.trim();
+    if trimmed.is_empty() || trimmed == "null" {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+fn load_snapshot_file() -> Option<BTreeMap<String, Option<String>>> {
+    let text = fs::read_to_string(SNAPSHOT_PATH).ok()?;
+    serde_json::from_str::<BTreeMap<String, Option<String>>>(&text).ok()
+}
+
+/// Ensure the pre-boost snapshot exists before the first profile write.
+fn capture_original_if_needed() {
+    let mut guard = ORIGINAL.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.is_none() {
+        if let Some(map) = load_snapshot_file() {
+            *guard = Some(map);
+        }
+    }
+    if guard.is_some() {
+        return;
+    }
+    let mut map = BTreeMap::new();
+    for key in TOUCH_KEYS {
+        map.insert(key.to_string(), read_setting(key));
+    }
+    let _ = fs::create_dir_all("/data/adb/secreto_space");
+    if let Ok(json) = serde_json::to_string(&map) {
+        let _ = fs::write(SNAPSHOT_PATH, json);
+    }
+    *guard = Some(map);
+}
+
+/// Apply the touch boost profile for a foreground game. Writes only when the
+/// profile actually changes; repeated ticks for the same game are free.
 pub fn apply_for(pkg: &str) {
     if pkg.is_empty() {
         return;
     }
-    {
-        let mut last = LAST_APPLY.lock().unwrap();
-        if let Some((prev_pkg, t)) = &*last {
-            if prev_pkg == pkg && t.elapsed() < RECHECK {
-                return;
-            }
-        }
-        *last = Some((pkg.to_string(), Instant::now()));
-    }
     let profile = profile_for(pkg);
+    {
+        let guard = LAST_PROFILE.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.as_ref() == Some(&profile) {
+            return;
+        }
+    }
+    capture_original_if_needed();
     for cmd in settings_commands(&profile) {
         let _ = Command::new("sh").arg("-c").arg(cmd).output();
     }
+    {
+        let mut last = LAST_PROFILE.lock().unwrap_or_else(|e| e.into_inner());
+        *last = Some(profile.clone());
+    }
     crate::log_line(&format!(
-        "touchboost: applied '{}' profile ({}) for {}",
-        profile.name, pkg, pkg
+        "touchboost: applied '{}' profile for {}",
+        profile.name, pkg
     ));
 }
 
-/// Release touch boost (restore defaults) — called on game exit.
-pub fn release() -> bool {
-    let default = TouchProfile::default();
-    for cmd in settings_commands(&default) {
-        let _ = Command::new("sh").arg("-c").arg(cmd).output();
+/// Restore the captured original touch settings. No-op when neither a live
+/// profile nor a saved snapshot exists. Returns true when values were written.
+fn restore_saved(announce: &str) -> bool {
+    let last = {
+        let mut guard = LAST_PROFILE.lock().unwrap_or_else(|e| e.into_inner());
+        guard.take()
+    };
+    let mut orig = ORIGINAL.lock().unwrap_or_else(|e| e.into_inner());
+    let map = orig.take().or_else(load_snapshot_file);
+    let Some(map) = map else {
+        if last.is_some() {
+            crate::log_line("touchboost: no original snapshot, skipped restore");
+        }
+        return false;
+    };
+    for (key, value) in &map {
+        let args = restore_args(key, value.as_deref());
+        let _ = Command::new(SETTINGS_BIN).args(&args).output();
     }
-    *LAST_APPLY.lock().unwrap() = None;
-    crate::log_line("touchboost: released (restored defaults)");
+    let _ = fs::remove_file(SNAPSHOT_PATH);
+    crate::log_line(announce);
     true
+}
+
+/// Release touch boost and restore the captured original settings — called on
+/// game exit / idle / emergency / daemon stop. Safe to call repeatedly.
+pub fn release() -> bool {
+    restore_saved("touchboost: released (restored original settings)")
+}
+
+/// Crash recovery: if a snapshot file survived a daemon kill, restore it.
+pub fn recover() -> Option<String> {
+    if !fs::metadata(SNAPSHOT_PATH).is_ok() {
+        return None;
+    }
+    if restore_saved("touchboost: restored original settings after crash") {
+        Some("touchboost: restored original settings after crash".to_string())
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -246,5 +359,27 @@ mod tests {
         let cmds = settings_commands(&p);
         assert!(cmds[0].ends_with(&p.sensitivity.to_string()));
         assert!(cmds[1].ends_with(&p.sampling_rate_hz.to_string()));
+    }
+
+    #[test]
+    fn restore_args_put_when_original_existed() {
+        let args = restore_args(KEY_SENSITIVITY, Some("4"));
+        assert_eq!(args, vec!["put", "system", KEY_SENSITIVITY, "4"]);
+    }
+
+    #[test]
+    fn restore_args_delete_when_key_was_unset() {
+        let args = restore_args(KEY_SAMPLING, None);
+        assert_eq!(args, vec!["delete", "system", KEY_SAMPLING]);
+    }
+
+    #[test]
+    fn original_snapshot_roundtrips_json() {
+        let mut map: BTreeMap<String, Option<String>> = BTreeMap::new();
+        map.insert(KEY_SENSITIVITY.to_string(), Some("4".to_string()));
+        map.insert(KEY_PALM.to_string(), None);
+        let json = serde_json::to_string(&map).unwrap();
+        let back: BTreeMap<String, Option<String>> = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, map);
     }
 }

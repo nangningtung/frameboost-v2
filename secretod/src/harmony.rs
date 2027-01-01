@@ -1117,6 +1117,11 @@ static DRIFT_LOGGED: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
 /// Last tick-journal marker, throttled so repeated drift detection does not
 /// rewrite the 500-line journal at the daemon's 250 ms tick cadence.
 static LAST_TICK_MARKER: Mutex<Option<Instant>> = Mutex::new(None);
+static LAST_TICK_RUN: Mutex<Option<Instant>> = Mutex::new(None);
+/// The daemon ticks at 250 ms in-game; parsing the journal and reading every
+/// journalled sysfs node four times a second is pure overhead. Once per 5 s
+/// is plenty for advisory drift visibility.
+const TICK_MIN_GAP: Duration = Duration::from_secs(5);
 
 /// Compare journalled writes against live node values; never writes sysfs.
 pub fn check_drift() -> Vec<DriftEvent> {
@@ -1164,6 +1169,16 @@ pub fn check_drift() -> Vec<DriftEvent> {
 
 /// Periodic hook: report drift and refresh a stale cache. No sysfs writes.
 pub fn tick() {
+    if let Ok(mut last) = LAST_TICK_RUN.lock() {
+        let now = Instant::now();
+        if last
+            .map(|at| now.duration_since(at) < TICK_MIN_GAP)
+            .unwrap_or(false)
+        {
+            return;
+        }
+        *last = Some(now);
+    }
     let has_drift = !check_drift().is_empty();
     let write_marker = if has_drift {
         match LAST_TICK_MARKER.lock() {

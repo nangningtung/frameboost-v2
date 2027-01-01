@@ -1300,6 +1300,9 @@ fn main() {
         if let Some(msg) = crate::render::recover() {
             log_line(&msg);
         }
+        if let Some(msg) = crate::input_booster::recover() {
+            log_line(&msg);
+        }
         crate::priority::restore();
         match restore_all() {
             Ok(m) => log_line(&format!("restore: {}", m)),
@@ -1352,6 +1355,9 @@ fn main() {
     if let Some(msg) = crate::render::recover() {
         log_line(&msg);
     }
+    if let Some(msg) = crate::input_booster::recover() {
+        log_line(&msg);
+    }
     // Boot-loop guard: a marker left behind means the last ESPORTS session
     // never closed (panic, OOM kill, reboot). Two in a row degrade the game.
     let _ = crate::esports::on_boot();
@@ -1378,7 +1384,7 @@ fn main() {
     let game_sink = Arc::new(RwLock::new(String::new()));
     let detector = Arc::new(RwLock::new(GameDetector::new()));
 
-    log_line(&format!("Secreto Space daemon v0.2.1 started (pid={})", std::process::id()));
+    log_line(&format!("Secreto Space daemon v0.2.2 started (pid={})", std::process::id()));
 
     // 0. Install the powercfg contract (Scene/upref-style external UI).
     crate::powercfg::setup();
@@ -1442,7 +1448,11 @@ fn main() {
     // Clean exit: restore all stock knobs
     log_line("Secreto Space daemon stopping, restoring stock...");
     crate::capture::stop_if_recording("daemon_exit");
-    let _ = restore_all();
+    crate::input_booster::release();
+    match restore_all() {
+        Ok(m) => log_line(&format!("restore: {}", m)),
+        Err(e) => log_line(&format!("restore: gagal: {}", e)),
+    }
     let _ = fs::remove_file(SOCK_PATH);
 }
 

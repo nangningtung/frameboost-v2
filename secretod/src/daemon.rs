@@ -104,11 +104,9 @@ pub struct AutoDaemon {
     active_profile: Option<GameProfile>,
     last_keepalive: Instant,
     extras_pkg: String,
-    hud_miss: u32,
     apply_fail_streak: u32,
     screen_off_since: Option<Instant>,
     standby_active: bool,
-    sf_check_skip: u32,
     /// ESPORTS closed-loop controller (recreated every game session).
     ctrl: Option<Ctrl>,
     /// True after an ESPORTS emergency restore: no session/keep-alive apply
@@ -131,11 +129,9 @@ impl AutoDaemon {
             active_profile: None,
             last_keepalive: Instant::now(),
             extras_pkg: String::new(),
-            hud_miss: 0,
             apply_fail_streak: 0,
             screen_off_since: None,
             standby_active: false,
-            sf_check_skip: 0,
             ctrl: None,
             esports_restored: false,
             esports_marked: false,
@@ -144,10 +140,6 @@ impl AutoDaemon {
     }
 
     pub fn tick(&mut self) -> DaemonState {
-        // Harmony drift guard: detect another module overwriting knobs we own.
-        // Advisory only in Phase 2; never write sysfs from this hook.
-        crate::harmony::tick();
-
         // Powercfg contract: consume a pending external mode request and
         // re-apply the profile if the global override changed mid-session.
         if crate::powercfg::consume().is_some() && !self.current_game.is_empty() {
@@ -242,6 +234,14 @@ impl AutoDaemon {
         }
 
         let in_game = is_game || (self.miss_count < TRANSITION_MISSES && !self.current_game.is_empty());
+
+        // Harmony drift guard: detect another module overwriting knobs we own.
+        // Only useful while a game owns knobs. Running it on idle ticks parsed
+        // the journal + read every journalled sysfs node every second and kept
+        // appending drift markers after restore, needlessly heating the phone.
+        if in_game {
+            crate::harmony::tick();
+        }
 
         // Live telemetry: one sample per tick while a game session is active,
         // so the HUD can draw real-time charts. The persistent session engine
@@ -586,37 +586,19 @@ impl AutoDaemon {
 
     /// The HUD process can be killed by an APK install or by the low-memory
     /// killer. While a game is active the daemon restarts its foreground
-    /// service, pins its oom_score_adj and verifies that the overlay layer is
-    /// actually present (a live service with no window is still a dead HUD).
+    /// service only when the app process is actually gone, and pins its
+    /// oom_score_adj. We intentionally do not probe SurfaceFlinger layers: a
+    /// healthy auto-hidden HUD has no layer while the user is in a non-game
+    /// app, which made the old check restart the live service every ~40 s.
     fn ensure_hud_running(&mut self) {
         let pids = crate::priority::pids_of("com.secreto.space");
         if pids.is_empty() {
             self.start_hud_service();
-            self.hud_miss = 0;
             return;
         }
 
         for p in &pids {
             let _ = fs::write(format!("/proc/{}/oom_score_adj", p), "-800");
-        }
-
-        // `dumpsys SurfaceFlinger --list` is a heavy spawn: only run it every
-        // 4th keep-alive (~20 s) instead of every tick; the other ticks just
-        // proved the app process is alive via /proc.
-        self.sf_check_skip = self.sf_check_skip.saturating_add(1);
-        if self.sf_check_skip % 4 != 0 {
-            return;
-        }
-
-        let layers = run_cmd("dumpsys", &["SurfaceFlinger", "--list"]);
-        if layers.contains("com.secreto.space") {
-            self.hud_miss = 0;
-        } else {
-            self.hud_miss += 1;
-            if self.hud_miss >= 2 {
-                self.hud_miss = 0;
-                self.start_hud_service();
-            }
         }
     }
 
@@ -682,7 +664,11 @@ impl AutoDaemon {
         crate::session::finish("esports_emergency");
         crate::priority::restore();
         crate::capture::stop_if_recording("thermal_emergency");
-        let _ = restore_all();
+        crate::input_booster::release();
+        match restore_all() {
+            Ok(m) => log_line(&format!("restore: {}", m)),
+            Err(e) => log_line(&format!("restore: gagal: {}", e)),
+        }
         crate::refresh_heads_up_cache();
     }
 
@@ -693,7 +679,11 @@ impl AutoDaemon {
                 crate::session::finish("idle");
                 crate::priority::restore();
                 crate::capture::stop_if_recording("session_end");
-                let _ = restore_all();
+                crate::input_booster::release();
+                match restore_all() {
+                    Ok(m) => log_line(&format!("restore: {}", m)),
+                    Err(e) => log_line(&format!("restore: gagal: {}", e)),
+                }
                 crate::refresh_heads_up_cache();
                 // Drop the thermal predictor history so the next game starts
                 // from a clean gradient baseline.
@@ -864,6 +854,10 @@ pub fn spawn_auto_daemon(
         // Restore stock when daemon shuts down
         crate::session::finish("daemon_stop");
         crate::capture::stop_if_recording("daemon_stop");
-        let _ = restore_all();
+        crate::input_booster::release();
+        match restore_all() {
+            Ok(m) => crate::log_line(&format!("restore: {}", m)),
+            Err(e) => crate::log_line(&format!("restore: gagal: {}", e)),
+        }
     })
 }

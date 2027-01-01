@@ -104,7 +104,7 @@ powershell -ExecutionPolicy Bypass -File .\build-hud-apk.ps1
 python make-zip.py
 ```
 
-Install `SecretoSpace-v0.1.11-A50.zip` through KernelSU or Magisk Manager.
+Install the latest `SecretoSpace-v0.2.2-A50.zip` from [Releases](https://github.com/nangningtung/frameboost-v2/releases) through KernelSU or Magisk Manager.
 `deploy-device.ps1` is faster for day-to-day updates and needs root ADB (`su`).
 The ZIP name and the APK version are read from `module-src/module.prop`, so a
 release bump is a one-file edit.

@@ -7,6 +7,16 @@ use crate::sysfs::{write_max, write_verified};
 /// the daemon Idle transition right after `session_end` called restore_all()
 /// again and fell back to hardcoded stock, overwriting user preferences.
 static RESTORED_ONCE: AtomicBool = AtomicBool::new(false);
+/// Set by apply_profile() before a new session writes knobs. The RESTORED_ONCE
+/// latch only skips duplicate idle calls; it must never skip a live session's
+/// restore just because the snapshot file was cleared or failed to persist.
+static APPLIED_SINCE_RESTORE: AtomicBool = AtomicBool::new(false);
+
+/// Mark a new boost session as dirty so restore_all() cannot be short-circuited
+/// by the RESTORED_ONCE latch.
+pub fn mark_applied() {
+    APPLIED_SINCE_RESTORE.store(true, Ordering::Relaxed);
+}
 
 /// `settings put` with a real exit-status check: `run_cmd` only returns stdout,
 /// so a failed write used to disappear without a trace.
@@ -200,7 +210,8 @@ pub fn restore_hardcoded_stock() -> Result<(), Vec<String>> {
 
 /// Primary restore entry point. Tries loaded snapshot first, falls back to hardcoded.
 pub fn restore_all() -> Result<String, String> {
-    if StockSnapshot::load().is_none() && RESTORED_ONCE.load(Ordering::Relaxed) {
+    let dirty = APPLIED_SINCE_RESTORE.load(Ordering::Relaxed);
+    if StockSnapshot::load().is_none() && RESTORED_ONCE.load(Ordering::Relaxed) && !dirty {
         return Ok("already restored to stock".to_string());
     }
     let result = if let Some(snap) = StockSnapshot::load() {
@@ -213,6 +224,7 @@ pub fn restore_all() -> Result<String, String> {
         Ok(_) => {
             StockSnapshot::clear();
             RESTORED_ONCE.store(true, Ordering::Relaxed);
+            APPLIED_SINCE_RESTORE.store(false, Ordering::Relaxed);
             Ok("all knobs restored to stock".to_string())
         }
         Err(errs) => Err(format!("rollback errors: {}", errs.join("; "))),

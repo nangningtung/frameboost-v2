@@ -57,6 +57,9 @@ fn effective_targets(profile: &BoostProfile) -> (u32, u32, u32) {
 
 pub fn apply_profile(profile: &BoostProfile) -> ApplyReport {
     let mut errors = Vec::new();
+    // A new apply marks the live session dirty even when the snapshot file is
+    // missing; restore_all must not skip it via the RESTORED_ONCE latch.
+    crate::rollback::mark_applied();
 
     // 1. Ensure stock snapshot exists BEFORE first write
     if !StockSnapshot::exists() {

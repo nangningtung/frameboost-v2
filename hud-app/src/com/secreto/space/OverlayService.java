@@ -58,7 +58,7 @@ public class OverlayService extends Service {
     // snapshot read/render over non-game apps. Manual mode (autoHide=false)
     // never skips the applyHudData path. A hidden fg hit switches the NEXT tick
     // to the 200 ms visible cadence so the HUD appears without a 1 s lag.
-    private static final long HIDDEN_TICK_INTERVAL_MS = 1000L;
+    private static final long HIDDEN_TICK_INTERVAL_MS = 1500L;
     private static final long VISIBLE_TICK_INTERVAL_MS = 200L;
 
     private WindowManager windowManager;

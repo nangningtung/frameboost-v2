@@ -1440,6 +1440,9 @@ pub fn record_status() -> RecordStatus {
 
 pub fn finish(reason: &str) -> Option<SessionReport> {
     let mut active = ACTIVE.lock().unwrap().take()?;
+    // Touch settings are per-session too; restore the captured originals on
+    // every exit path (idle, emergency, daemon stop), not just idle.
+    crate::input_booster::release();
     // Only re-enables charging when this daemon paused it for auto-bypass; a
     // manual bypass is left untouched.
     let _ = crate::bypass::release();
