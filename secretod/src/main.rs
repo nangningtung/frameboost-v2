@@ -34,6 +34,7 @@ mod rollback;
 mod session;
 mod snapshot;
 mod sysfs;
+mod telemetry;
 mod thermal;
 
 use daemon::{spawn_auto_daemon, DaemonState};
