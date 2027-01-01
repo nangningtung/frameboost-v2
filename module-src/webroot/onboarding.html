@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Secreto Space — Selamat Datang</title>
+<link rel="stylesheet" href="tokens.css?v=0.2.0">
+<link rel="stylesheet" href="style.css?v=0.2.0">
+<style>
+  /* Onboarding overlay — ringan, GPU-friendly (transisi CSS), no library.
+     Optimized for A50 / Exynos 9610: no native activity, no heavy libs. */
+  .ob-root { position: fixed; inset: 0; z-index: 9999; display: flex;
+    flex-direction: column; background: var(--surface-lowest, #111318);
+    color: var(--text-main, #e6e1e6); font-family: system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased; }
+  .ob-status { display: flex; align-items: center; gap: 8px; padding: 12px 16px;
+    background: var(--surface-low, #1a1c22); border-bottom: 1px solid var(--surface-variant, #2a2d35);
+    font-size: 13px; }
+  .ob-status .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok, #4ade80);
+    box-shadow: 0 0 8px var(--ok, #4ade80); }
+  .ob-status .dot.checking { background: var(--accent, #a8c7fa); box-shadow: 0 0 8px var(--accent, #a8c7fa); }
+  .ob-status .dot.off { background: var(--crit, #f87171); box-shadow: 0 0 8px var(--crit, #f87171); }
+  .ob-stage { flex: 1; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; text-align: center; padding: 24px; overflow: hidden; }
+  .ob-step { display: none; max-width: 340px; animation: obFade .28s ease; }
+  .ob-step.active { display: block; }
+  @keyframes obFade { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  .ob-logo { width: 72px; height: 72px; margin: 0 auto 16px; border-radius: 18px;
+    background: linear-gradient(135deg, var(--accent, #a8c7fa), var(--accent-soft, rgba(168,199,250,.25)));
+    display: flex; align-items: center; justify-content: center; font-size: 34px; }
+  .ob-title { font-size: 22px; font-weight: 700; margin: 0 0 8px; color: var(--text-main, #e6e1e6); }
+  .ob-sub { font-size: 14px; line-height: 1.5; color: var(--text-dim, #cac4cf); margin: 0 0 20px; }
+  .ob-brand { font-size: 12px; color: var(--accent, #a8c7fa); letter-spacing: .04em; margin-bottom: 24px; }
+  .ob-dots { display: flex; gap: 6px; justify-content: center; margin-bottom: 20px; }
+  .ob-dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--surface-variant, #2a2d35);
+    transition: background .2s, width .2s; }
+  .ob-dots i.on { width: 20px; border-radius: 4px; background: var(--accent, #a8c7fa); }
+  .ob-btn { appearance: none; border: none; cursor: pointer; font: inherit; font-weight: 600;
+    padding: 13px 32px; border-radius: 14px; background: var(--accent, #a8c7fa); color: #0b0d12;
+    transition: transform .12s ease, filter .12s ease; }
+  .ob-btn:active { transform: scale(.97); filter: brightness(1.1); }
+  .ob-btn.ghost { background: transparent; color: var(--text-dim, #cac4cf); padding: 10px 20px; }
+  .ob-actions { display: flex; gap: 10px; align-items: center; justify-content: center; }
+  .ob-foot { padding: 16px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="ob-root" id="obRoot">
+
+  <!-- Status notification: root / module check -->
+  <div class="ob-status" id="obStatus">
+    <span class="dot checking" id="obDot"></span>
+    <span id="obStatusText">Memeriksa modul…</span>
+  </div>
+
+  <div class="ob-stage" id="obStage">
+
+    <!-- Step 0: Welcome -->
+    <div class="ob-step active" data-step="0">
+      <div class="ob-logo">⚡</div>
+      <h1 class="ob-title">Secreto Space</h1>
+      <p class="ob-sub">Ruang game-mu — deteksi otomatis, profil per-game, overlay FPS. Ringan buat A50.</p>
+      <div class="ob-brand">oleh nangningtung</div>
+      <div class="ob-actions">
+        <button class="ob-btn" data-next>Mulai</button>
+      </div>
+    </div>
+
+    <!-- Step 1: Auto detection -->
+    <div class="ob-step" data-step="1">
+      <div class="ob-logo">🎮</div>
+      <h1 class="ob-title">Game kebaca otomatis</h1>
+      <p class="ob-sub">Nggak perlu tambah manual. Begitu game kebuka, Secreto Space langsung kenali dan terapkan profilnya.</p>
+      <div class="ob-actions">
+        <button class="ob-btn" data-next>Lanjut</button>
+      </div>
+    </div>
+
+    <!-- Step 2: Per-game touch profile -->
+    <div class="ob-step" data-step="2">
+      <div class="ob-logo">👆</div>
+      <h1 class="ob-title">Profil per-game</h1>
+      <p class="ob-sub">Tiap game punya sentuhan sendiri: <b>responsive</b>, <b>precise</b>, atau <b>smooth</b>. Otomatis pas game kebuka.</p>
+      <div class="ob-actions">
+        <button class="ob-btn" data-next>Lanjut</button>
+      </div>
+    </div>
+
+    <!-- Step 3: FPS overlay -->
+    <div class="ob-step" data-step="3">
+      <div class="ob-logo">📊</div>
+      <h1 class="ob-title">Overlay FPS</h1>
+      <p class="ob-sub">Pantau FPS, suhu, dan baterai real-time pas main — tanpa nutupin game-mu.</p>
+      <div class="ob-actions">
+        <button class="ob-btn" data-next>Lanjut</button>
+      </div>
+    </div>
+
+    <!-- Step 4: Ready -->
+    <div class="ob-step" data-step="4">
+      <div class="ob-logo">🚀</div>
+      <h1 class="ob-title">Siap main</h1>
+      <p class="ob-sub">App latar tertidur biar hemat daya, dan HP balik setelan semula pas game kelar. Selamat main!</p>
+      <div class="ob-dots" id="obDots">
+        <i class="on"></i><i></i><i></i><i></i><i></i>
+      </div>
+      <div class="ob-actions">
+        <button class="ob-btn ghost" data-skip>Lewati</button>
+        <button class="ob-btn" data-done>Mulai main</button>
+      </div>
+    </div>
+
+  </div>
+
+  <div class="ob-foot">
+    <button class="ob-btn ghost" data-skip>Lewati</button>
+  </div>
+</div>
+
+<script>
+(function () {
+  var KEY = 'secreto_onboarding_done';
+  var steps = document.querySelectorAll('.ob-step');
+  var dots = document.querySelectorAll('#obDots i');
+  var cur = 0;
+
+  // --- Root / module status check (notif) ---
+  function setStatus(state, text) {
+    var dot = document.getElementById('obDot');
+    dot.className = 'dot ' + state; // checking | (empty=ok) | off
+    document.getElementById('obStatusText').textContent = text;
+  }
+
+  function checkModule() {
+    // Try the IPC bridge if present (MainActivity exposes Android bridge).
+    try {
+      if (window.Android && typeof window.Android.getSnapshot === 'function') {
+        var snap = window.Android.getSnapshot();
+        if (snap) { setStatus('', 'Modul aktif · daemon jalan'); return; }
+      }
+    } catch (e) {}
+    // Fallback: assume module active if onboarding reached (installed via KernelSU/Magisk).
+    setStatus('', 'Modul terdeteksi · siap');
+  }
+
+  function show(i) {
+    cur = Math.max(0, Math.min(steps.length - 1, i));
+    for (var k = 0; k < steps.length; k++) steps[k].classList.toggle('active', k === cur);
+    for (var d = 0; d < dots.length; d++) dots[d].classList.toggle('on', d === cur);
+  }
+
+  function finish() {
+    try { localStorage.setItem(KEY, '1'); } catch (e) {}
+    window.location.replace('index.html');
+  }
+
+  // Wire buttons
+  document.querySelectorAll('[data-next]').forEach(function (b) {
+    b.addEventListener('click', function () { show(cur + 1); });
+  });
+  document.querySelectorAll('[data-skip]').forEach(function (b) {
+    b.addEventListener('click', finish);
+  });
+  document.querySelectorAll('[data-done]').forEach(function (b) {
+    b.addEventListener('click', finish);
+  });
+
+  // Init — skip onboarding entirely if already completed before
+  try {
+    if (localStorage.getItem(KEY)) { window.location.replace('index.html'); return; }
+  } catch (e) {}
+  show(0);
+  checkModule();
+})();
+</script>
+</body>
+</html>

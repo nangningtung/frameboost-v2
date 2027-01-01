@@ -75,7 +75,8 @@ public class MainActivity extends Activity {
         });
 
         webView.addJavascriptInterface(bridge, "_nativeBridge");
-        webView.loadUrl("file:///android_asset/webroot/index.html");
+        // Load onboarding first; it self-redirects to index.html when already done.
+        webView.loadUrl("file:///android_asset/webroot/onboarding.html");
 
         // Auto-start HUD background service if overlay permission already granted
         if (Settings.canDrawOverlays(this)
